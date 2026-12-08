@@ -1,7 +1,9 @@
 /**
  * Laya 3D Earth & Route Visualizer (Three.js)
- * Upgraded with Deep Forest (#151A18) cinema studio, Muted Gold (#B68B55) rim lighting,
- * atmospheric halo, animated great-circle flight arcs, and global showcase mode.
+ * Dark Nature Luxury Studio:
+ *   - Deep Canopy Background (#101C18) & Realistic Earth Lighting
+ *   - Glowing Emerald (#36A982) Destination Markers & Gold (#C6A66B) Highlights
+ *   - Animated Great-Circle Flight Routes & Cinematic Camera Transitions
  */
 (function () {
   const FALLBACK_IMAGES = {
@@ -118,7 +120,8 @@
     const height = options.height || 380;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x151a18);
+    scene.background = new THREE.Color(0x101c18);
+    scene.fog = new THREE.FogExp2(0x101c18, 0.085);
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100);
     camera.position.z = options.initialZoom || 2.85;
 
@@ -128,13 +131,17 @@
     host.innerHTML = "";
     host.appendChild(renderer.domElement);
 
-    // Studio Lighting: Cool moonlight fill + Muted Gold warm rim light
-    scene.add(new THREE.AmbientLight(0xf3f0e9, 0.55));
-    const keyLight = new THREE.DirectionalLight(0xf3f0e9, 1.05);
-    keyLight.position.set(4, 3, 4);
+    // Realistic Atmospheric Earth Studio Lighting:
+    // Moonlight key + Emerald atmospheric bounce + Warm Gold solar rim
+    scene.add(new THREE.AmbientLight(0xa0b1a6, 0.42));
+    const keyLight = new THREE.DirectionalLight(0xf1f0e8, 1.15);
+    keyLight.position.set(4.5, 3.2, 4.2);
     scene.add(keyLight);
-    const goldRim = new THREE.DirectionalLight(0xb68b55, 0.9);
-    goldRim.position.set(-5, -2, -3);
+    const emeraldFill = new THREE.DirectionalLight(0x36a982, 0.72);
+    emeraldFill.position.set(-4.2, 2.4, 2.5);
+    scene.add(emeraldFill);
+    const goldRim = new THREE.DirectionalLight(0xc6a66b, 0.95);
+    goldRim.position.set(-4.5, -2.5, -3.5);
     scene.add(goldRim);
 
     const globeGroup = new THREE.Group();
@@ -142,35 +149,42 @@
 
     const R = 1.08;
     const earthMat = new THREE.MeshPhongMaterial({
-      color: 0x1a221f,
-      emissive: 0x0b0f0d,
-      specular: 0x45433b,
-      shininess: 18,
+      color: 0x172923,
+      emissive: 0x091310,
+      specular: 0x36a982,
+      shininess: 26,
     });
-    globeGroup.add(new THREE.Mesh(new THREE.SphereGeometry(R, 48, 36), earthMat));
+    globeGroup.add(new THREE.Mesh(new THREE.SphereGeometry(R, 56, 42), earthMat));
 
-    // Architectural Muted Gold Graticule
+    // Subtle Emerald Cartographic Graticule
     const wireMat = new THREE.MeshBasicMaterial({
-      color: 0xb68b55,
+      color: 0x36a982,
       wireframe: true,
       transparent: true,
       opacity: 0.14,
     });
-    globeGroup.add(new THREE.Mesh(new THREE.SphereGeometry(R * 1.003, 28, 18), wireMat));
+    globeGroup.add(new THREE.Mesh(new THREE.SphereGeometry(R * 1.003, 30, 20), wireMat));
 
-    // Soft Atmosphere Rim
-    const haloMat = new THREE.MeshBasicMaterial({
-      color: 0xb68b55,
+    // Dual-Layer Atmospheric Rim Halo (Emerald Inner + Soft Outer Canopy)
+    const haloInnerMat = new THREE.MeshBasicMaterial({
+      color: 0x36a982,
       transparent: true,
-      opacity: 0.08,
+      opacity: 0.12,
       side: THREE.BackSide,
     });
-    globeGroup.add(new THREE.Mesh(new THREE.SphereGeometry(R * 1.1, 32, 24), haloMat));
+    globeGroup.add(new THREE.Mesh(new THREE.SphereGeometry(R * 1.08, 36, 28), haloInnerMat));
+    const haloOuterMat = new THREE.MeshBasicMaterial({
+      color: 0xc6a66b,
+      transparent: true,
+      opacity: 0.04,
+      side: THREE.BackSide,
+    });
+    globeGroup.add(new THREE.Mesh(new THREE.SphereGeometry(R * 1.14, 36, 28), haloOuterMat));
 
-    // Subtle Celestial Dust Field
-    const starPositions = new Float32Array(260 * 3);
-    for (let i = 0; i < 260; i += 1) {
-      const r = 3.5 + Math.random() * 4.5;
+    // Celestial Ambient Starfield
+    const starPositions = new Float32Array(280 * 3);
+    for (let i = 0; i < 280; i += 1) {
+      const r = 3.6 + Math.random() * 4.8;
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(2 * Math.random() - 1);
       starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
@@ -182,31 +196,43 @@
     scene.add(
       new THREE.Points(
         starGeo,
-        new THREE.PointsMaterial({ color: 0xf3f0e9, size: 0.018, transparent: true, opacity: 0.38 })
+        new THREE.PointsMaterial({ color: 0xf1f0e8, size: 0.017, transparent: true, opacity: 0.42 })
       )
     );
 
     const markers = [];
-    const pinGeo = new THREE.SphereGeometry(0.025, 16, 16);
-    const ringGeo = new THREE.RingGeometry(0.036, 0.046, 24);
+    const pulseHalos = [];
+    const pinGeo = new THREE.SphereGeometry(0.024, 16, 16);
+    const auraGeo = new THREE.SphereGeometry(0.044, 16, 16);
+    const ringGeo = new THREE.RingGeometry(0.038, 0.05, 28);
 
-    points.forEach((wp) => {
-      const pos = latLonToVec3(wp.latitude, wp.longitude, R * 1.016, THREE);
+    points.forEach((wp, idx) => {
+      const pos = latLonToVec3(wp.latitude, wp.longitude, R * 1.018, THREE);
       const isGem = wp.item_type === "gem";
-      const color = isGem ? 0xf3f0e9 : 0xb68b55;
-      const pinMesh = new THREE.Mesh(pinGeo, new THREE.MeshBasicMaterial({ color }));
+      const color = isGem ? 0xc6a66b : 0x36a982;
+      const glowColor = isGem ? 0xdec088 : 0x58c79f;
+
+      const pinMesh = new THREE.Mesh(pinGeo, new THREE.MeshBasicMaterial({ color: glowColor }));
       pinMesh.position.copy(pos);
       pinMesh.userData = { waypoint: wp };
       globeGroup.add(pinMesh);
       markers.push(pinMesh);
 
+      const auraMesh = new THREE.Mesh(
+        auraGeo,
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.28 })
+      );
+      auraMesh.position.copy(pos);
+      globeGroup.add(auraMesh);
+
       const ringMesh = new THREE.Mesh(
         ringGeo,
-        new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.65 })
+        new THREE.MeshBasicMaterial({ color: glowColor, side: THREE.DoubleSide, transparent: true, opacity: 0.72 })
       );
-      ringMesh.position.copy(pos.clone().multiplyScalar(1.003));
+      ringMesh.position.copy(pos.clone().multiplyScalar(1.004));
       ringMesh.lookAt(pos.clone().multiplyScalar(2));
       globeGroup.add(ringMesh);
+      pulseHalos.push({ mesh: ringMesh, phase: idx * 0.7 });
     });
 
     const pulsePoints = [];
@@ -215,17 +241,18 @@
       const endVec = latLonToVec3(curvePairs[i + 1].latitude, curvePairs[i + 1].longitude, R * 1.02, THREE);
       const dist = startVec.distanceTo(endVec);
       if (dist < 0.002) continue;
-      const mid = startVec.clone().add(endVec).multiplyScalar(0.5).normalize().multiplyScalar(R + Math.min(0.42, dist * 0.44 + 0.1));
+      const mid = startVec.clone().add(endVec).multiplyScalar(0.5).normalize().multiplyScalar(R + Math.min(0.45, dist * 0.44 + 0.11));
       const curve = new THREE.QuadraticBezierCurve3(startVec, mid, endVec);
+      const arcColor = i % 2 === 0 ? 0x36a982 : 0xc6a66b;
       globeGroup.add(
         new THREE.Mesh(
-          new THREE.TubeGeometry(curve, 36, 0.0045, 6, false),
-          new THREE.MeshBasicMaterial({ color: 0xb68b55, transparent: true, opacity: 0.85 })
+          new THREE.TubeGeometry(curve, 40, 0.0048, 6, false),
+          new THREE.MeshBasicMaterial({ color: arcColor, transparent: true, opacity: 0.88 })
         )
       );
       const pulseDot = new THREE.Mesh(
-        new THREE.SphereGeometry(0.017, 10, 10),
-        new THREE.MeshBasicMaterial({ color: 0xf3f0e9 })
+        new THREE.SphereGeometry(0.017, 12, 12),
+        new THREE.MeshBasicMaterial({ color: 0xf1f0e8 })
       );
       globeGroup.add(pulseDot);
       pulsePoints.push({ curve, mesh: pulseDot, offset: (i * 0.25) % 1 });
@@ -292,13 +319,19 @@
     const startTime = performance.now();
     const animate = () => {
       instState.rafId = window.requestAnimationFrame(animate);
-      const t = (performance.now() - startTime) * 0.00042;
+      const now = performance.now();
+      const t = (now - startTime) * 0.00042;
+      const pulseClock = (now - startTime) * 0.003;
       if (instState.autoSpin && !instState.isDragging) {
         instState.targetRotY += 0.0018;
       }
-      globeGroup.rotation.x += (instState.targetRotX - globeGroup.rotation.x) * 0.07;
-      globeGroup.rotation.y += (instState.targetRotY - globeGroup.rotation.y) * 0.07;
-      camera.position.z += (instState.targetZoom - camera.position.z) * 0.09;
+      globeGroup.rotation.x += (instState.targetRotX - globeGroup.rotation.x) * 0.075;
+      globeGroup.rotation.y += (instState.targetRotY - globeGroup.rotation.y) * 0.075;
+      camera.position.z += (instState.targetZoom - camera.position.z) * 0.095;
+      for (const h of pulseHalos) {
+        const s = 1 + 0.22 * Math.sin(pulseClock + h.phase);
+        h.mesh.scale.set(s, s, 1);
+      }
       for (const p of pulsePoints) {
         p.mesh.position.copy(p.curve.getPoint((t + p.offset) % 1));
       }

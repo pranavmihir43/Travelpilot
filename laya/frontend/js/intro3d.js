@@ -12,10 +12,10 @@
  */
 (function () {
   const THEMES = [
-    { id: "sea", index: "01", title: "Coastal Escapes", subtitle: "Turquoise shores & sunlit islands", accentHex: 0x10b981, bgHex: 0x0b2924 },
-    { id: "jungle", index: "02", title: "Alpine & Forests", subtitle: "Snow peaks, waterfalls & emerald trails", accentHex: 0x059669, bgHex: 0x0b291d },
-    { id: "safari", index: "03", title: "Global Wonders", subtitle: "Golden savannas & timeless landmarks", accentHex: 0xf97316, bgHex: 0x1e2116 },
-    { id: "metro", index: "04", title: "Historic & Modern Cities", subtitle: "Cobblestone streets & vibrant skylines", accentHex: 0x38bdf8, bgHex: 0x0c2430 },
+    { id: "sea", index: "01", title: "Coastal Escapes", subtitle: "Deep ocean shores & twilight horizons", accentHex: 0x36a982, bgHex: 0x101c18 },
+    { id: "jungle", index: "02", title: "Alpine & Forests", subtitle: "Misty peaks, waterfalls & deep canopy trails", accentHex: 0x36a982, bgHex: 0x172923 },
+    { id: "safari", index: "03", title: "Global Wonders", subtitle: "Golden light & timeless landmarks", accentHex: 0xc6a66b, bgHex: 0x172923 },
+    { id: "metro", index: "04", title: "Historic & Modern Cities", subtitle: "Lantern avenues & nocturnal skylines", accentHex: 0x58c79f, bgHex: 0x101c18 },
   ];
 
   // Phase 1 Postcards (0.00s, 0.25s, 0.50s, 0.75s)

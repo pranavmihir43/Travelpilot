@@ -1273,6 +1273,31 @@
     `;
   }
 
+  const DAY_NATURE_PLATES = [
+    "/static/assets/hero-travel.jpg",
+    "/static/assets/dest-munnar.jpg",
+    "/static/assets/dest-goa.jpg",
+    "/static/assets/dest-jaipur.jpg",
+    "/static/assets/dest-tokyo.jpg",
+  ];
+
+  function pickDestinationPhoto(destLabel, idx = 0) {
+    const lower = String(destLabel || "").toLowerCase();
+    if (lower.includes("goa") || lower.includes("beach") || lower.includes("coast")) {
+      return idx % 2 === 0 ? "/static/assets/dest-goa.jpg" : "/static/assets/hero-travel.jpg";
+    }
+    if (lower.includes("munnar") || lower.includes("kerala") || lower.includes("coorg") || lower.includes("forest")) {
+      return idx % 2 === 0 ? "/static/assets/dest-munnar.jpg" : "/static/assets/hero-travel.jpg";
+    }
+    if (lower.includes("jaipur") || lower.includes("udaipur") || lower.includes("mysore")) {
+      return idx % 2 === 0 ? "/static/assets/dest-jaipur.jpg" : "/static/assets/dest-munnar.jpg";
+    }
+    if (lower.includes("tokyo") || lower.includes("japan")) {
+      return idx % 2 === 0 ? "/static/assets/dest-tokyo.jpg" : "/static/assets/hero-travel.jpg";
+    }
+    return DAY_NATURE_PLATES[idx % DAY_NATURE_PLATES.length];
+  }
+
   function renderDaysGuide(daysGuide, fallbackDest) {
     const container = $("guide-days-container");
     if (!container) return;
@@ -1326,9 +1351,17 @@
           })
           .join("");
 
+        const dayStopWithPhoto = (day.stops || []).find((st) => st && st.image_url);
+        const dayPhotoSrc = dayStopWithPhoto?.image_url || pickDestinationPhoto(fallbackDest || day.headline, dayIdx);
+
         return `
         <div class="day-guide-card" style="--day-idx: ${dayIdx};">
           <span class="day-timeline-node" aria-hidden="true"></span>
+          <div class="day-photo-banner">
+            <img src="${escapeHtml(dayPhotoSrc)}" alt="${escapeHtml(day.headline || `Day ${day.day_number}`)}" loading="lazy" decoding="async" />
+            <div class="day-photo-scrim" aria-hidden="true"></div>
+            <span class="day-photo-caption">CHAPTER ${String(day.day_number || dayIdx + 1).padStart(2, "0")} · ${escapeHtml((fallbackDest || day.headline || "ITINERARY").toUpperCase())}</span>
+          </div>
           <div class="day-guide-head">
             <div>
               <h3>${escapeHtml(day.headline || `Day ${day.day_number}`)}</h3>
@@ -1902,16 +1935,7 @@
     $("guide-dest-heading").textContent = dest;
     const heroPhoto = $("guide-hero-photo");
     if (heroPhoto) {
-      const lowerDest = dest.toLowerCase();
-      heroPhoto.src = lowerDest.includes("goa")
-        ? "/static/assets/dest-goa.jpg"
-        : lowerDest.includes("munnar") || lowerDest.includes("kerala") || lowerDest.includes("coorg")
-        ? "/static/assets/dest-munnar.jpg"
-        : lowerDest.includes("jaipur") || lowerDest.includes("udaipur") || lowerDest.includes("mysore")
-        ? "/static/assets/dest-jaipur.jpg"
-        : lowerDest.includes("tokyo") || lowerDest.includes("japan")
-        ? "/static/assets/dest-tokyo.jpg"
-        : "/static/assets/hero-travel.jpg";
+      heroPhoto.src = pickDestinationPhoto(dest, 0);
     }
     const withWhom = trip.travelling_with ? ` · ${trip.travelling_with}` : "";
     $("guide-meta-line").textContent = `${trip.start_date || ""} → ${trip.end_date || ""} · ${trip.number_of_travellers || 2} travelers${withWhom} · Total Budget: ${formatMoney(trip.total_budget || 0, tripCurr)}`;

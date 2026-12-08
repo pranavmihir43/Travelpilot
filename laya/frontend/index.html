@@ -3,12 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Laya — Your Personal AI Tourist Guide</title>
+  <meta name="color-scheme" content="dark" />
+  <title>Laya — Dark Nature Luxury AI Travel Companion</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261208-editorial-v1" />
-  <link rel="stylesheet" href="/static/styles-editorial.css?v=20261208-editorial-v1" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261208-dark-nature-v1" />
+  <link rel="stylesheet" href="/static/styles-editorial.css?v=20261208-dark-nature-v1" />
 </head>
 <body>
   <!-- Interactive 3D Travel Universe Intro Overlay (accessible via Preview/Replay 3D Worlds) -->
@@ -229,17 +230,26 @@
       </div>
     </header>
 
-    <!-- HERO SECTION: Full-Viewport Editorial Cinema Travel Experience -->
+    <!-- HERO SECTION: Dark Nature Luxury Cinema Travel Experience -->
     <section id="voice-home-panel" class="voice-home-panel travel-hero" aria-label="Travel hero and voice concierge">
-      <img class="hero-bg-img" src="/static/assets/hero-travel.jpg" alt="Cinematic high-altitude mountain horizon" aria-hidden="true" fetchpriority="high" decoding="async" />
+      <div class="hero-bg-slides" aria-hidden="true">
+        <img class="hero-bg-img hero-slide is-active" data-slide-idx="0" src="/static/assets/hero-travel.jpg" alt="Cinematic high-altitude mountain ridges in mist" fetchpriority="high" decoding="async" />
+        <img class="hero-bg-img hero-slide" data-slide-idx="1" src="/static/assets/dest-munnar.jpg" alt="Deep emerald forest tea hills at dawn" loading="lazy" decoding="async" />
+        <img class="hero-bg-img hero-slide" data-slide-idx="2" src="/static/assets/dest-goa.jpg" alt="Atmospheric ocean coastline at twilight" loading="lazy" decoding="async" />
+      </div>
       <div class="hero-scrim" aria-hidden="true"></div>
 
       <div class="hero-top-meta">
         <div class="hero-coords">
           <span class="coord-dot" aria-hidden="true"></span>
-          <span>27.33° N · 88.61° E — KANCHENJUNGA TO GOA</span>
+          <span id="hero-scene-label">27.33° N · 88.61° E — KANCHENJUNGA HIGHLANDS</span>
         </div>
-        <span class="hero-edition">LAYA EDITORIAL · NO. 01</span>
+        <div class="hero-scene-controls">
+          <button class="hero-scene-btn is-active" type="button" data-hero-scene="0" aria-label="Mountain highlands backdrop">01 Alps</button>
+          <button class="hero-scene-btn" type="button" data-hero-scene="1" aria-label="Deep forest hills backdrop">02 Forest</button>
+          <button class="hero-scene-btn" type="button" data-hero-scene="2" aria-label="Ocean coastline backdrop">03 Ocean</button>
+          <button id="hero-motion-toggle" class="hero-scene-pause" type="button" aria-label="Pause hero image transition">Pause</button>
+        </div>
       </div>
 
       <div class="hero-content">
@@ -981,10 +991,10 @@
 
   <script src="/static/vendor/three.min.js"></script>
   <script src="/static/vendor/gsap.min.js"></script>
-  <script src="/static/js/intro3d.js?v=20261208-around-world"></script>
-  <script src="/static/js/travelMap3d.js?v=20261208-editorial-v1"></script>
-  <script src="/static/js/editorialMotion.js?v=20261208-editorial-v1"></script>
-  <script src="/static/js/api.js?v=20261208-editorial-v1"></script>
-  <script src="/static/js/app.js?v=20261208-editorial-v1"></script>
+  <script src="/static/js/intro3d.js?v=20261208-dark-nature-v1"></script>
+  <script src="/static/js/travelMap3d.js?v=20261208-dark-nature-v1"></script>
+  <script src="/static/js/editorialMotion.js?v=20261208-dark-nature-v1"></script>
+  <script src="/static/js/api.js?v=20261208-dark-nature-v1"></script>
+  <script src="/static/js/app.js?v=20261208-dark-nature-v1"></script>
 </body>
 </html>

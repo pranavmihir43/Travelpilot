@@ -1,17 +1,25 @@
 /**
- * Laya Editorial Motion Engine (GSAP + IntersectionObserver + Pointer Physics)
+ * Laya Dark Nature Luxury Motion Engine (GSAP + IntersectionObserver + Pointer Physics)
  * Orchestrates:
- *   - Hero text mask clip-path entrance & controlled scroll parallax
+ *   - Smooth hero multi-plate crossfade transitions with pause control
+ *   - Hero typography clip-path entrance & controlled scroll parallax
  *   - Scroll storytelling backdrop crossfading across narrative chapters
  *   - Asymmetric gallery & section clip-mask reveals
- *   - Magnetic CTA buttons & subtle editorial cursor ring
- *   - Adaptive transparent/ivory navigation bar polarity
+ *   - Magnetic CTA physics & refined cursor ring
+ *   - Dark transparent navbar scroll refinement
  */
 (function () {
+  const HERO_SCENES = [
+    "27.33° N · 88.61° E — KANCHENJUNGA HIGHLANDS",
+    "10.08° N · 77.05° E — MUNNAR EMERALD FOREST",
+    "15.30° N · 74.08° E — ARABIAN OCEAN HORIZON",
+  ];
+
   const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   function initCustomCursor() {
     if (!window.matchMedia("(pointer: fine)").matches || prefersReducedMotion()) return;
+    if (document.querySelector(".editorial-cursor")) return;
     const dot = document.createElement("div");
     dot.className = "editorial-cursor";
     dot.setAttribute("aria-hidden", "true");
@@ -51,8 +59,8 @@
     document.querySelectorAll("[data-magnetic], .btn-hero-primary, .btn-ai-generate").forEach((btn) => {
       btn.addEventListener("pointermove", (e) => {
         const rect = btn.getBoundingClientRect();
-        const x = (e.clientX - rect.left - rect.width / 2) * 0.16;
-        const y = (e.clientY - rect.top - rect.height / 2) * 0.22;
+        const x = (e.clientX - rect.left - rect.width / 2) * 0.14;
+        const y = (e.clientY - rect.top - rect.height / 2) * 0.2;
         if (window.gsap) {
           window.gsap.to(btn, { x, y, duration: 0.35, ease: "power3.out" });
         } else {
@@ -69,19 +77,76 @@
     });
   }
 
+  function initHeroTransitions() {
+    const slides = Array.from(document.querySelectorAll(".travel-hero .hero-slide"));
+    const btns = Array.from(document.querySelectorAll(".hero-scene-btn[data-hero-scene]"));
+    const pauseBtn = document.getElementById("hero-motion-toggle");
+    const labelEl = document.getElementById("hero-scene-label");
+    if (!slides.length) return;
+
+    let activeIdx = 0;
+    let isPaused = prefersReducedMotion();
+    let timerId = null;
+
+    const showSlide = (nextIdx) => {
+      activeIdx = ((nextIdx % slides.length) + slides.length) % slides.length;
+      slides.forEach((s, idx) => s.classList.toggle("is-active", idx === activeIdx));
+      btns.forEach((b, idx) => b.classList.toggle("is-active", idx === activeIdx));
+      if (labelEl && HERO_SCENES[activeIdx]) {
+        labelEl.textContent = HERO_SCENES[activeIdx];
+      }
+      if (!prefersReducedMotion() && window.gsap) {
+        window.gsap.fromTo(
+          slides[activeIdx],
+          { scale: 1.07 },
+          { scale: 1.01, duration: 2.2, ease: "power2.out" }
+        );
+      }
+    };
+
+    const syncPauseLabel = () => {
+      if (pauseBtn) {
+        pauseBtn.textContent = isPaused ? "Play" : "Pause";
+        pauseBtn.setAttribute("aria-label", isPaused ? "Play hero image transition" : "Pause hero image transition");
+      }
+    };
+
+    const restartTimer = () => {
+      window.clearInterval(timerId);
+      if (isPaused || slides.length < 2) return;
+      timerId = window.setInterval(() => showSlide(activeIdx + 1), 6500);
+    };
+
+    btns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        showSlide(Number(btn.dataset.heroScene || 0));
+        restartTimer();
+      });
+    });
+
+    pauseBtn?.addEventListener("click", () => {
+      isPaused = !isPaused;
+      syncPauseLabel();
+      restartTimer();
+    });
+
+    syncPauseLabel();
+    restartTimer();
+  }
+
   function initHeroEntrance() {
     if (prefersReducedMotion() || !window.gsap) return;
     const gsap = window.gsap;
-    const img = document.querySelector(".travel-hero .hero-bg-img");
-    if (img) {
-      gsap.fromTo(img, { scale: 1.12 }, { scale: 1.02, duration: 1.8, ease: "power3.out" });
+    const activeImg = document.querySelector(".travel-hero .hero-slide.is-active, .travel-hero .hero-bg-img");
+    if (activeImg) {
+      gsap.fromTo(activeImg, { scale: 1.1 }, { scale: 1.02, duration: 1.8, ease: "power3.out" });
     }
     const items = document.querySelectorAll(".hero-clip-reveal");
     if (items.length) {
       gsap.fromTo(
         items,
-        { yPercent: 28, opacity: 0, clipPath: "inset(0 0 100% 0)" },
-        { yPercent: 0, opacity: 1, clipPath: "inset(0 0 0% 0)", duration: 1.05, stagger: 0.11, ease: "power3.out", delay: 0.12 }
+        { yPercent: 26, opacity: 0, clipPath: "inset(0 0 100% 0)" },
+        { yPercent: 0, opacity: 1, clipPath: "inset(0 0 0% 0)", duration: 1.05, stagger: 0.11, ease: "power3.out", delay: 0.1 }
       );
     }
   }
@@ -89,7 +154,6 @@
   function initScrollChoreography() {
     const navbar = document.querySelector(".navbar");
     const hero = document.querySelector(".travel-hero");
-    const heroImg = hero?.querySelector(".hero-bg-img");
     const storySection = document.querySelector("#editorial-scroll-story");
     const bgSlides = document.querySelectorAll(".story-bg-slide");
     const storyChapters = document.querySelectorAll(".story-chapter-item");
@@ -97,19 +161,15 @@
     const updateOnScroll = () => {
       const sy = window.scrollY;
       if (navbar) {
-        const heroBottom = hero ? hero.getBoundingClientRect().bottom : 0;
-        const mainApp = document.getElementById("main-app");
-        const isTool = mainApp?.classList.contains("tool-active");
-        const overDarkHero = !isTool && heroBottom > 72;
         navbar.classList.toggle("is-scrolled", sy > 24);
-        navbar.classList.toggle("is-over-light", !overDarkHero);
       }
 
-      if (!prefersReducedMotion() && hero && heroImg) {
+      if (!prefersReducedMotion() && hero) {
+        const heroImg = hero.querySelector(".hero-slide.is-active") || hero.querySelector(".hero-bg-img");
         const rect = hero.getBoundingClientRect();
-        if (rect.bottom > 0) {
+        if (heroImg && rect.bottom > 0) {
           const progress = Math.min(1, Math.max(0, -rect.top / Math.max(1, rect.height)));
-          heroImg.style.transform = `scale(${(1.02 + progress * 0.08).toFixed(4)}) translateY(${(progress * 42).toFixed(1)}px)`;
+          heroImg.style.transform = `scale(${(1.01 + progress * 0.08).toFixed(4)}) translateY(${(progress * 38).toFixed(1)}px)`;
         }
       }
 
@@ -172,6 +232,7 @@
   function initAll() {
     initCustomCursor();
     initMagneticButtons();
+    initHeroTransitions();
     initScrollChoreography();
   }
 
