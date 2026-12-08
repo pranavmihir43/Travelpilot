@@ -337,7 +337,10 @@
         if (draft.budget) $("plan-budget").value = String(draft.budget);
         if (draft.currency) $("plan-currency").value = String(draft.currency).toUpperCase();
         if (draft.travellers) $("plan-travellers").value = String(draft.travellers);
-        if (draft.travelling_with) $("plan-companions").value = String(draft.travelling_with).toLowerCase();
+        if (draft.travelling_with) {
+          $("plan-companions").value = String(draft.travelling_with).toLowerCase();
+          syncCompanionPills(draft.travelling_with);
+        }
         updateFxPreview();
         const missing = [];
         if (!state.placeQuery) missing.push("destination");
@@ -440,7 +443,8 @@
   async function submitVoiceTripPlan() {
     const draft = state.voiceTripDraft || {};
     const button = $("plan-submit-btn");
-    if (button) { button.disabled = true; button.textContent = "Building your trip..."; }
+    setGenerateButtonLoading(button, true);
+    startAiGenAnimation();
     try {
       const response = await API.planGuidedTrip({
         place_query: state.placeQuery,
@@ -455,12 +459,14 @@
         gender: state.gender,
       });
       state.voiceTripDraft = {};
+      await completeAiGenAnimation();
       applyGuidePayload(response, true);
       $("page-guide")?.classList.remove("voice-home");
     } catch (error) {
+      stopAiGenAnimation();
       throw error;
     } finally {
-        if (button) { button.disabled = false; button.textContent = "Guide My Trip"; }
+      setGenerateButtonLoading(button, false);
     }
   }
 
@@ -718,6 +724,8 @@
     const isSignin = mode === "signin";
     $("tab-signin").classList.toggle("is-active", isSignin);
     $("tab-signup").classList.toggle("is-active", !isSignin);
+    $("tab-signin")?.setAttribute("aria-selected", String(isSignin));
+    $("tab-signup")?.setAttribute("aria-selected", String(!isSignin));
     $("signin-form").style.display = isSignin ? "flex" : "none";
     $("signup-form").style.display = isSignin ? "none" : "flex";
     setAuthError("");
@@ -755,15 +763,199 @@
     }
   }
 
+  /* ==================== MOTION, COUNTERS, FAVORITES & AI LOADER ==================== */
+  const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  function runWithViewTransition(callback) {
+    if (typeof document.startViewTransition === "function" && !prefersReducedMotion()) {
+      document.startViewTransition(callback);
+    } else {
+      callback();
+    }
+  }
+
+  function getFavoritesSet() {
+    try {
+      return new Set(JSON.parse(localStorage.getItem("laya_favorites") || "[]"));
+    } catch (_err) {
+      return new Set();
+    }
+  }
+
+  function syncFavoriteButtons() {
+    const favs = getFavoritesSet();
+    document.querySelectorAll(".heart-fav-btn[data-fav-id]").forEach((btn) => {
+      const isFav = favs.has(btn.dataset.favId);
+      btn.classList.toggle("is-favorited", isFav);
+      btn.setAttribute("aria-pressed", String(isFav));
+    });
+  }
+
+  function toggleFavorite(favId, btn) {
+    if (!favId) return;
+    const favs = getFavoritesSet();
+    const adding = !favs.has(favId);
+    if (adding) favs.add(favId);
+    else favs.delete(favId);
+    localStorage.setItem("laya_favorites", JSON.stringify([...favs]));
+    if (btn) {
+      btn.classList.toggle("is-favorited", adding);
+      btn.setAttribute("aria-pressed", String(adding));
+      btn.classList.remove("is-popping");
+      void btn.offsetWidth;
+      btn.classList.add("is-popping");
+    }
+    showToast(adding ? "Saved to your favorite spots ♥" : "Removed from favorites");
+  }
+
+  function animateCounter(el, target, formatter) {
+    if (!el) return;
+    const endVal = Number(target || 0);
+    if (prefersReducedMotion() || endVal <= 0) {
+      el.textContent = formatter ? formatter(endVal) : String(endVal);
+      return;
+    }
+    const duration = 700;
+    const startTime = performance.now();
+    function tick(now) {
+      const progress = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const current = endVal * eased;
+      el.textContent = formatter ? formatter(current) : String(Math.round(current));
+      if (progress < 1) window.requestAnimationFrame(tick);
+      else el.textContent = formatter ? formatter(endVal) : String(endVal);
+    }
+    window.requestAnimationFrame(tick);
+  }
+
+  function initScrollAndParallaxAnimations() {
+    const revealEls = document.querySelectorAll(".scroll-reveal");
+    if (prefersReducedMotion() || !("IntersectionObserver" in window)) {
+      revealEls.forEach((el) => {
+        el.classList.add("is-visible");
+      });
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+          entry.target.classList.add("is-visible");
+          observer.unobserve(entry.target);
+        });
+      },
+      { threshold: 0.12 }
+    );
+    revealEls.forEach((el) => observer.observe(el));
+
+    // Parallax fallback for browsers without native CSS view-timeline support
+    if (!CSS.supports("(animation-timeline: view()) and (animation-range: entry)")) {
+      const hero = document.querySelector(".travel-hero");
+      const heroImg = hero?.querySelector(".hero-bg-img");
+      if (hero && heroImg) {
+        const updateParallax = () => {
+          const rect = hero.getBoundingClientRect();
+          if (rect.bottom > 0 && rect.top < window.innerHeight) {
+            const offset = Math.max(-22, Math.min(22, rect.top * -0.12));
+            heroImg.style.transform = `scale(1.08) translateY(${offset}px)`;
+          }
+        };
+        window.addEventListener("scroll", updateParallax, { passive: true });
+        updateParallax();
+      }
+    }
+  }
+
+  const AI_GEN_STAGES = [
+    { icon: "✈️", text: "Understanding your travel preferences...", pct: 24, stage: 0 },
+    { icon: "🗺️", text: "Finding the best destinations...", pct: 52, stage: 1 },
+    { icon: "🧭", text: "Optimizing your itinerary...", pct: 78, stage: 2 },
+    { icon: "✨", text: "Preparing your personalized trip...", pct: 92, stage: 3 },
+  ];
+  let aiGenTimer = null;
+  let aiGenStartAt = 0;
+
+  function setGenerateButtonLoading(btn, isLoading) {
+    if (!btn) return;
+    btn.disabled = isLoading;
+    btn.classList.toggle("is-loading", isLoading);
+    btn.setAttribute("aria-busy", String(isLoading));
+    const label = btn.querySelector(".btn-label");
+    if (label) label.textContent = isLoading ? "Generating Trip..." : "✨ Generate My Trip →";
+  }
+
+  function setAiGenVisual(pct, icon, message, stageIdx) {
+    const ring = $("ai-gen-ring-fg");
+    const pctEl = $("ai-gen-pct");
+    const iconEl = $("ai-gen-icon");
+    const msgEl = $("ai-gen-message");
+    const circumference = 326.73;
+    if (ring) ring.style.strokeDashoffset = String(circumference * (1 - Math.max(0, Math.min(100, pct)) / 100));
+    if (pctEl) pctEl.textContent = `${Math.round(pct)}%`;
+    if (msgEl && message) msgEl.textContent = message;
+    if (iconEl && icon && iconEl.textContent !== icon) {
+      iconEl.textContent = icon;
+      iconEl.classList.remove("is-swapping");
+      void iconEl.offsetWidth;
+      iconEl.classList.add("is-swapping");
+    }
+    document.querySelectorAll(".ai-gen-steps li").forEach((li, idx) => {
+      li.classList.toggle("is-done", idx < stageIdx);
+      li.classList.toggle("is-active", idx === stageIdx);
+    });
+  }
+
+  function startAiGenAnimation() {
+    const overlay = $("ai-gen-overlay");
+    if (!overlay) return;
+    window.clearInterval(aiGenTimer);
+    aiGenStartAt = performance.now();
+    overlay.hidden = false;
+    let idx = 0;
+    setAiGenVisual(AI_GEN_STAGES[0].pct, AI_GEN_STAGES[0].icon, AI_GEN_STAGES[0].text, 0);
+    aiGenTimer = window.setInterval(() => {
+      idx = Math.min(AI_GEN_STAGES.length - 1, idx + 1);
+      const s = AI_GEN_STAGES[idx];
+      setAiGenVisual(s.pct, s.icon, s.text, s.stage);
+    }, 850);
+  }
+
+  async function completeAiGenAnimation() {
+    const overlay = $("ai-gen-overlay");
+    if (!overlay || overlay.hidden) return;
+    const elapsed = performance.now() - aiGenStartAt;
+    if (!prefersReducedMotion() && elapsed < 1200) {
+      await new Promise((r) => window.setTimeout(r, 1200 - elapsed));
+    }
+    window.clearInterval(aiGenTimer);
+    setAiGenVisual(100, "🎉", "Your personalized trip is ready!", 4);
+    if (!prefersReducedMotion()) {
+      await new Promise((r) => window.setTimeout(r, 320));
+    }
+    overlay.hidden = true;
+  }
+
+  function stopAiGenAnimation() {
+    window.clearInterval(aiGenTimer);
+    const overlay = $("ai-gen-overlay");
+    if (overlay) overlay.hidden = true;
+  }
+
   /* ==================== NAVIGATION & STEPS ==================== */
   function setPage(pageName) {
-    state.activePage = pageName;
-    $("main-app")?.classList.toggle("tool-active", pageName !== "guide");
-    document.querySelectorAll(".seg-btn").forEach((btn) => {
-      btn.classList.toggle("is-active", btn.dataset.page === pageName);
-    });
-    document.querySelectorAll(".page-section").forEach((sec) => {
-      sec.classList.toggle("is-active", sec.id === `page-${pageName}`);
+    runWithViewTransition(() => {
+      state.activePage = pageName;
+      $("main-app")?.classList.toggle("tool-active", pageName !== "guide");
+      document.querySelectorAll(".seg-btn").forEach((btn) => {
+        const isMatch = btn.dataset.page === pageName;
+        btn.classList.toggle("is-active", isMatch);
+        if (isMatch) btn.setAttribute("aria-current", "page");
+        else btn.removeAttribute("aria-current");
+      });
+      document.querySelectorAll(".page-section").forEach((sec) => {
+        sec.classList.toggle("is-active", sec.id === `page-${pageName}`);
+      });
     });
 
     if (pageName === "trips") {
@@ -774,10 +966,12 @@
   }
 
   function setGuideStep(step) {
-    state.guideStep = step;
-    $("guide-step-place")?.classList.toggle("is-active", step === "place");
-    $("guide-step-details")?.classList.toggle("is-active", step === "details");
-    $("guide-workspace")?.classList.toggle("is-active", step === "workspace");
+    runWithViewTransition(() => {
+      state.guideStep = step;
+      $("guide-step-place")?.classList.toggle("is-active", step === "place");
+      $("guide-step-details")?.classList.toggle("is-active", step === "details");
+      $("guide-workspace")?.classList.toggle("is-active", step === "workspace");
+    });
 
     if (step === "place") {
       refreshPersonaGreetings();
@@ -795,6 +989,13 @@
     }
   }
 
+  function syncCompanionPills(value) {
+    const val = (value || "").toLowerCase();
+    document.querySelectorAll(".companion-pill[data-companion]").forEach((pill) => {
+      pill.classList.toggle("is-active", pill.dataset.companion === val);
+    });
+  }
+
   function startNewTrip() {
     state.activeGuide = null;
     state.voiceTripDraft = {};
@@ -802,7 +1003,9 @@
     state.selectedGeo = null;
     if ($("place-blank-input")) $("place-blank-input").value = "";
     if ($("plan-companions")) $("plan-companions").value = "";
-    $("page-guide")?.classList.add("voice-home");
+    syncCompanionPills("");
+    $("page-guide")?.classList.remove("voice-home");
+    if ($("voice-manual-toggle")) $("voice-manual-toggle").textContent = "Voice focus mode";
     setPage("guide");
     setGuideStep("place");
   }
@@ -837,12 +1040,17 @@
     const act = convertCurrency(breakdown.daily_activity_budget, baseCurr, dispCurr);
 
     el.innerHTML = `
-      <div class="budget-pill"><span>Total Budget (${escapeHtml(dispCurr)})</span><strong>${escapeHtml(formatMoney(tot, dispCurr))}</strong></div>
-      <div class="budget-pill"><span>Duration</span><strong>${breakdown.days} Days</strong></div>
-      <div class="budget-pill"><span>Stay Target</span><strong>${escapeHtml(formatMoney(stay, dispCurr))}/night</strong></div>
-      <div class="budget-pill"><span>Food Target</span><strong>${escapeHtml(formatMoney(food, dispCurr))}/day</strong></div>
-      <div class="budget-pill"><span>Sights & Local</span><strong>${escapeHtml(formatMoney(act, dispCurr))}/day</strong></div>
+      <div class="budget-pill"><span>Total Budget (${escapeHtml(dispCurr)})</span><strong data-kpi="tot">${escapeHtml(formatMoney(tot, dispCurr))}</strong></div>
+      <div class="budget-pill"><span>Duration</span><strong data-kpi="days">${breakdown.days} Days</strong></div>
+      <div class="budget-pill"><span>Stay Target</span><strong data-kpi="stay">${escapeHtml(formatMoney(stay, dispCurr))}/night</strong></div>
+      <div class="budget-pill"><span>Food Target</span><strong data-kpi="food">${escapeHtml(formatMoney(food, dispCurr))}/day</strong></div>
+      <div class="budget-pill"><span>Sights & Local</span><strong data-kpi="act">${escapeHtml(formatMoney(act, dispCurr))}/day</strong></div>
     `;
+    animateCounter(el.querySelector('[data-kpi="tot"]'), tot, (v) => formatMoney(v, dispCurr));
+    animateCounter(el.querySelector('[data-kpi="days"]'), breakdown.days, (v) => `${Math.max(1, Math.round(v))} Days`);
+    animateCounter(el.querySelector('[data-kpi="stay"]'), stay, (v) => `${formatMoney(v, dispCurr)}/night`);
+    animateCounter(el.querySelector('[data-kpi="food"]'), food, (v) => `${formatMoney(v, dispCurr)}/day`);
+    animateCounter(el.querySelector('[data-kpi="act"]'), act, (v) => `${formatMoney(v, dispCurr)}/day`);
   }
 
   function renderWeatherStrip(forecast, advice) {
@@ -908,25 +1116,31 @@
   function renderDaysGuide(daysGuide, fallbackDest) {
     const container = $("guide-days-container");
     if (!container) return;
+    container.classList.remove("is-drawn");
     if (!daysGuide || daysGuide.length === 0) {
       container.innerHTML = `<div class="empty-card">No day-by-day stops generated yet. Ask your AI Tourist Guide on the right to suggest places!</div>`;
       return;
     }
 
-    container.innerHTML = daysGuide
-      .map((day) => {
+    const pinSvg = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>`;
+    const chevronSvg = `<svg class="day-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/></svg>`;
+
+    const daysHtml = daysGuide
+      .map((day, dayIdx) => {
+        const collapseId = `day-stops-panel-${dayIdx}`;
         const stopsHtml = (day.stops || [])
-          .map((s) => {
+          .map((s, stopIdx) => {
             const slotLabel = escapeHtml((s.time_slot || "flexible").toUpperCase());
             const typeLabel = escapeHtml((s.item_type || "place").toUpperCase());
             const mapUrl = mapsLink(s.latitude, s.longitude, `${s.title} ${s.address || fallbackDest}`);
             const reviewsUrl = mapsSearchLink(`${s.title} ${s.address || fallbackDest}`);
             const ratingLine = s.rating ? `<p class="card-rating">★ ${Number(s.rating).toFixed(1)}${s.review_count ? ` · ${Number(s.review_count).toLocaleString()} reviews` : ""}</p>` : "";
             return `
-            <div class="guide-stop-card">
+            <div class="guide-stop-card" style="--stop-idx: ${stopIdx};">
               <div class="guide-stop-slot">
                 <span class="slot-pill">${slotLabel}</span>
                 <span class="type-badge-sm">${typeLabel}</span>
+                <span class="stop-map-pin" title="Mapped stop">${pinSvg}</span>
               </div>
               <div class="guide-stop-body">
                 <h4>${escapeHtml(s.title)}</h4>
@@ -944,18 +1158,35 @@
           .join("");
 
         return `
-        <div class="day-guide-card">
+        <div class="day-guide-card" style="--day-idx: ${dayIdx};">
+          <span class="day-timeline-node" aria-hidden="true"></span>
           <div class="day-guide-head">
             <div>
               <h3>${escapeHtml(day.headline || `Day ${day.day_number}`)}</h3>
               <span class="day-date-sub">${escapeHtml(day.date || "")}</span>
             </div>
-            <span class="day-wx-badge">${escapeHtml(day.weather_summary || "")}</span>
+            <div class="day-head-right">
+              ${day.weather_summary ? `<span class="day-wx-badge">${escapeHtml(day.weather_summary)}</span>` : ""}
+              <button class="day-collapse-btn" type="button" aria-expanded="true" aria-controls="${collapseId}">
+                <span>Day details</span>${chevronSvg}
+              </button>
+            </div>
           </div>
-          <div class="day-stops-stack">${stopsHtml}</div>
+          <div id="${collapseId}" class="day-stops-collapse">
+            <div class="day-stops-inner">
+              <div class="day-stops-stack">${stopsHtml}</div>
+            </div>
+          </div>
         </div>`;
       })
       .join("");
+
+    container.innerHTML = `<div class="timeline-track" aria-hidden="true"><div class="timeline-progress-line"></div></div>${daysHtml}`;
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        container.classList.add("is-drawn");
+      });
+    });
   }
 
   function renderGuideHotels(hotels, dest) {
@@ -965,9 +1196,12 @@
       grid.innerHTML = `<div class="empty-card">No live stays returned for this query — ask the AI Guide for alternative stay options!</div>`;
       return;
     }
+    const favs = getFavoritesSet();
     grid.innerHTML = hotels
       .slice(0, 6)
       .map((h) => {
+        const favId = `stay-${h.hotel_id || h.name}`;
+        const isFav = favs.has(favId);
         const ratingBadge = h.rating
           ? `<span class="rating-pill">★ ${Number(h.rating).toFixed(1)}</span>`
           : `<span class="rating-pill is-neutral">Live Venue</span>`;
@@ -987,6 +1221,9 @@
             <span class="type-badge">${escapeHtml((h.hotel_type || "stay").toUpperCase())}</span>
             ${ratingBadge}
           </div>
+          <button class="heart-fav-btn ${isFav ? "is-favorited" : ""}" type="button" data-fav-id="${escapeHtml(favId)}" aria-label="Save ${escapeHtml(h.name)} to favorites" aria-pressed="${isFav}">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+          </button>
           <div class="card-body">
             <h3>${escapeHtml(h.name)}</h3>
             <p class="card-address">${escapeHtml(h.address || h.location || dest)}</p>
@@ -1260,8 +1497,9 @@
       if (res.trip) {
         state.activeGuide.trip = res.trip;
         state.activeGuide.short_destination = res.destination;
+        const tripCurr = (res.trip.currency || state.displayCurrency || "USD").toUpperCase();
         $("guide-dest-heading").textContent = res.destination;
-        $("guide-meta-line").textContent = `${res.trip.start_date} → ${res.trip.end_date} · ${res.trip.number_of_travellers} travellers · Total Budget: $${Number(res.trip.total_budget).toFixed(0)}`;
+        $("guide-meta-line").textContent = `${res.trip.start_date} → ${res.trip.end_date} · ${res.trip.number_of_travellers} travelers · Total Budget: ${formatMoney(res.trip.total_budget || 0, tripCurr)}`;
       }
     } catch (err) {
       state.chatHistory = state.chatHistory.filter((m) => !m.isTyping);
@@ -1283,8 +1521,34 @@
     });
     $("voice-manual-toggle")?.addEventListener("click", (event) => {
       const guide = $("page-guide");
-      const manual = guide?.classList.toggle("voice-home") === false;
-      event.currentTarget.textContent = manual ? "Hide trip planning form" : "Show trip planning form";
+      const voiceFocused = guide?.classList.toggle("voice-home") === true;
+      event.currentTarget.textContent = voiceFocused ? "Show trip planning form" : "Voice focus mode";
+    });
+    $("voice-replies-btn")?.addEventListener("click", (event) => {
+      state.voiceEnabled = !state.voiceEnabled;
+      if (!state.voiceEnabled && window.speechSynthesis) window.speechSynthesis.cancel();
+      event.currentTarget.setAttribute("aria-pressed", String(state.voiceEnabled));
+      event.currentTarget.textContent = state.voiceEnabled ? "Replies on" : "Replies off";
+    });
+    document.querySelectorAll(".js-toggle-password").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const input = $(btn.dataset.target);
+        if (!input) return;
+        const show = input.type === "password";
+        input.type = show ? "text" : "password";
+        btn.textContent = show ? "Hide" : "Show";
+        btn.setAttribute("aria-label", show ? "Hide password" : "Show password");
+      });
+    });
+    document.querySelectorAll(".companion-pill[data-companion]").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        const val = pill.dataset.companion || "";
+        if ($("plan-companions")) $("plan-companions").value = val;
+        syncCompanionPills(val);
+      });
+    });
+    $("plan-companions")?.addEventListener("change", (e) => {
+      syncCompanionPills(e.target.value);
     });
     $("app-menu-toggle")?.addEventListener("click", (event) => {
       const menu = $("app-menu");
@@ -1564,6 +1828,36 @@
       }
     });
 
+    // Delegated Heart Favorite + Curated Destination Cards + Day Expand/Collapse
+    document.addEventListener("click", (e) => {
+      const heartBtn = e.target.closest(".heart-fav-btn");
+      if (heartBtn) {
+        e.stopPropagation();
+        toggleFavorite(heartBtn.dataset.favId, heartBtn);
+        return;
+      }
+      const destBtn = e.target.closest(".dest-card-trigger[data-place]");
+      if (destBtn && placeInput) {
+        state.selectedGeo = null;
+        placeInput.value = destBtn.dataset.place || "";
+        autoResizeTextarea(placeInput);
+        $("place-char-count").textContent = `${placeInput.value.length} / 4000 chars`;
+        state.placeQuery = placeInput.value.trim();
+        hidePlaceSuggestions();
+        setGuideStep("details");
+        return;
+      }
+      const collapseBtn = e.target.closest(".day-collapse-btn");
+      if (collapseBtn) {
+        const targetId = collapseBtn.getAttribute("aria-controls");
+        const panel = targetId ? $(targetId) : null;
+        if (!panel) return;
+        const expanded = collapseBtn.getAttribute("aria-expanded") === "true";
+        collapseBtn.setAttribute("aria-expanded", String(!expanded));
+        panel.classList.toggle("is-collapsed", expanded);
+      }
+    });
+
     document.querySelectorAll(".vibe-chip[data-place]").forEach((btn) => {
       btn.addEventListener("click", () => {
         if (!placeInput) return;
@@ -1637,8 +1931,8 @@
       }
 
       const btn = $("plan-submit-btn");
-      btn.disabled = true;
-      btn.textContent = "Crafting Your Guide...";
+      setGenerateButtonLoading(btn, true);
+      startAiGenAnimation();
       try {
         const chosenCurrency = ($("plan-currency")?.value || state.currency || "USD").toUpperCase();
         const res = await API.planGuidedTrip({
@@ -1657,13 +1951,14 @@
           user_name: state.user?.name || null,
           gender: state.gender,
         });
+        await completeAiGenAnimation();
         applyGuidePayload(res, true);
         showToast("Your AI Tourist Guide is ready & saved to MongoDB Atlas!");
       } catch (err) {
+        stopAiGenAnimation();
         showToast(err.message, true);
       } finally {
-        btn.disabled = false;
-        btn.textContent = "Guide My Trip →";
+        setGenerateButtonLoading(btn, false);
       }
     });
 
@@ -1757,6 +2052,27 @@
     });
   }
 
+  window.LayaSelectDestinationFromIntro = function (placeQuery) {
+    if (!placeQuery) return;
+    const placeInput = $("place-blank-input");
+    state.selectedGeo = null;
+    state.placeQuery = placeQuery;
+    if (placeInput) {
+      placeInput.value = placeQuery;
+      autoResizeTextarea(placeInput);
+      if ($("place-char-count")) {
+        $("place-char-count").textContent = `${placeInput.value.length} / 4000 chars`;
+      }
+    }
+    if (state.user) {
+      setPage("guide");
+      setGuideStep("details");
+      showToast("Destination selected from 3D Universe!");
+    } else {
+      showToast("Sign in to continue planning your selected destination!");
+    }
+  };
+
   document.addEventListener("DOMContentLoaded", () => {
     const start = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
     const end = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
@@ -1764,6 +2080,8 @@
     if ($("plan-end-date")) $("plan-end-date").value = end;
 
     bindEvents();
+    syncFavoriteButtons();
+    initScrollAndParallaxAnimations();
     bootstrapAuth();
   });
 })();

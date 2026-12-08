@@ -4,85 +4,183 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Laya — Your Personal AI Tourist Guide</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261208-around-world" />
 </head>
 <body>
-  <!-- Optional 3D Three.js Intro Overlay (accessible via Replay/Preview 3D Intro) -->
+  <!-- Interactive 3D Travel Universe Intro Overlay (accessible via Preview/Replay 3D Worlds) -->
   <div id="intro-overlay" class="intro-overlay" style="display: none;">
     <div id="intro-canvas-wrap"></div>
+
+    <!-- Phase 5: Full-screen Destination Reveal & Staggered CTA -->
+    <div id="intro-final-reveal" class="intro-final-reveal" hidden>
+      <img id="intro-final-img" class="intro-final-img" src="https://thumb.wikimedia.org/wikipedia/commons/thumb/8/82/Oia%2C_Santorini_HDR_sunset.jpg/1280px-Oia%2C_Santorini_HDR_sunset.jpg" alt="Scenic travel destination reveal" decoding="async" />
+      <div class="intro-final-scrim" aria-hidden="true"></div>
+      <div class="intro-final-content">
+        <span class="intro-final-kicker js-reveal-stagger">AROUND THE WORLD · LAYA</span>
+        <h2 class="intro-final-title js-reveal-stagger">Your Next Adventure Begins Here</h2>
+        <p class="intro-final-sub js-reveal-stagger">Explore mountains, coastal shores, historic streets, and hidden wonders with your personal AI tourist guide.</p>
+        <div class="intro-final-actions js-reveal-stagger">
+          <button id="intro-final-cta" class="btn-search-cta btn-ai-generate" type="button">Begin Your Journey →</button>
+          <button id="intro-final-explore" class="btn-banner-ghost" type="button">Explore 3D Earth</button>
+        </div>
+      </div>
+    </div>
+
     <div class="intro-hud">
       <div class="intro-topbar">
-        <div class="intro-brand">TRAVEL<span>PILOT</span></div>
-        <button id="skip-intro-btn" class="skip-intro-btn" type="button">Skip Intro →</button>
+        <div class="intro-brand">LAYA<span>ATLAS</span></div>
+        <div class="intro-topbar-actions">
+          <button id="explore-intro-btn" class="skip-intro-btn intro-explore-btn" type="button" aria-pressed="false">Explore Globe</button>
+          <button id="skip-intro-btn" class="skip-intro-btn" type="button">Skip Intro →</button>
+        </div>
       </div>
+
+      <div id="intro-hover-pill" class="intro-hover-pill" aria-live="polite" hidden>
+        <span id="intro-hover-cat" class="intro-hover-cat">DESTINATION</span>
+        <strong id="intro-hover-name">Swiss Alps</strong>
+        <span class="intro-hover-hint">Click to preview</span>
+      </div>
+
       <div id="intro-caption" class="intro-caption">
         <span id="intro-kicker" class="intro-kicker">01 / 04</span>
         <h1 id="intro-title">Breeze Sea</h1>
-        <p id="intro-subtitle">Shimmering coastlines & ocean horizons</p>
+        <p id="intro-subtitle">Shimmering coastlines &amp; ocean horizons</p>
       </div>
-      <div class="intro-dots">
-        <span class="intro-dot"></span>
-        <span class="intro-dot"></span>
-        <span class="intro-dot"></span>
-        <span class="intro-dot"></span>
+
+      <div class="intro-bottom-bar">
+        <div class="intro-dots">
+          <button class="intro-dot" type="button" data-chapter="0" aria-label="Chapter 1: Breeze Sea"></button>
+          <button class="intro-dot" type="button" data-chapter="1" aria-label="Chapter 2: Jungle"></button>
+          <button class="intro-dot" type="button" data-chapter="2" aria-label="Chapter 3: Safari"></button>
+          <button class="intro-dot" type="button" data-chapter="3" aria-label="Chapter 4: Metro Life"></button>
+        </div>
+        <p class="intro-interaction-tip">Move cursor for 3D parallax · Hover or click any floating destination photo</p>
+      </div>
+    </div>
+
+    <!-- Destination Preview Card (opens when clicking a floating 3D photo) -->
+    <div id="intro-dest-preview" class="intro-dest-preview" role="dialog" aria-modal="true" aria-labelledby="intro-preview-title" hidden>
+      <div class="intro-preview-card">
+        <div class="intro-preview-media">
+          <img id="intro-preview-img" src="" alt="" decoding="async" />
+          <div class="intro-preview-scrim" aria-hidden="true"></div>
+          <span id="intro-preview-cat" class="intro-preview-cat">MOUNTAINS</span>
+          <button id="intro-preview-close" class="intro-preview-close" type="button" aria-label="Close destination preview">✕</button>
+        </div>
+        <div class="intro-preview-body">
+          <h2 id="intro-preview-title">Zermatt &amp; Matterhorn, Switzerland</h2>
+          <p id="intro-preview-desc"></p>
+          <div id="intro-preview-tags" class="intro-preview-tags"></div>
+          <div class="intro-preview-actions">
+            <button id="intro-preview-continue" class="btn-outline-sm" type="button">Keep Exploring Globe</button>
+            <button id="intro-preview-plan" class="btn-search-cta btn-ai-generate" type="button">✨ Plan Trip Here →</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>
 
-  <!-- STEP 0: AUTHENTICATION GATE (First screen when opening the website) -->
+  <!-- STEP 0: AUTHENTICATION GATE (Split Editorial Showcase + Auth Card) -->
   <section id="auth-screen" class="auth-screen is-visible">
+    <img class="auth-bg-img" src="/static/assets/hero-travel.jpg" alt="" aria-hidden="true" decoding="async" />
+    <div class="auth-bg-scrim" aria-hidden="true"></div>
     <div class="auth-topbar">
       <div class="brand-lockup">
-        <div class="brand-badge">TP</div>
-        <span>Laya</span>
+        <div class="brand-badge" aria-hidden="true">✦</div>
+        <div class="brand-text">
+          <span>Laya</span>
+          <small>AI Tourist Guide</small>
+        </div>
       </div>
       <button id="preview-intro-btn" class="btn-nav-ghost" type="button">Preview 3D Worlds</button>
     </div>
 
-    <div class="auth-center">
-      <div class="auth-card">
-        <div class="auth-header">
-          <span class="hero-kicker">PERSONAL AI TOURIST GUIDE</span>
-          <h1>Sign in to plan your journey</h1>
-          <p>Authenticate once to save your trips, itineraries, and AI tourist guide conversations in MongoDB Atlas.</p>
+    <div class="auth-shell">
+      <div class="auth-showcase">
+        <span class="hero-kicker">PERSONAL AI TOURIST GUIDE</span>
+        <h1 class="auth-hero-title">Plan smarter trips with live places, weather &amp; local flavor.</h1>
+        <p class="auth-hero-copy">
+          Tell Laya where you want to go—by typing or voice—and get a day-by-day itinerary tailored to your dates, budget, and travel companions.
+        </p>
+        <div class="auth-feature-list">
+          <div class="auth-feature-item">
+            <span class="feature-icon" aria-hidden="true">🗺️</span>
+            <div>
+              <strong>2-Step Conversational Planner</strong>
+              <p>Live place disambiguation, morning-to-evening stops, and chat-driven itinerary edits.</p>
+            </div>
+          </div>
+          <div class="auth-feature-item">
+            <span class="feature-icon" aria-hidden="true">🌦️</span>
+            <div>
+              <strong>Live Weather &amp; 12-Currency FX</strong>
+              <p>Real-time Open-Meteo forecasts paired with live multi-currency budget breakdowns.</p>
+            </div>
+          </div>
+          <div class="auth-feature-item">
+            <span class="feature-icon" aria-hidden="true">🧭</span>
+            <div>
+              <strong>Voice Concierge &amp; Fare Search</strong>
+              <p>Hands-free local AI voice commands plus explicit flight &amp; train fare comparison.</p>
+            </div>
+          </div>
         </div>
+      </div>
 
-        <div class="auth-tabs">
-          <button id="tab-signin" class="auth-tab is-active" type="button">Sign In</button>
-          <button id="tab-signup" class="auth-tab" type="button">Create Account</button>
+      <div class="auth-center">
+        <div class="auth-card">
+          <div class="auth-header">
+            <span class="auth-card-eyebrow">WELCOME TO LAYA</span>
+            <h2>Sign in to your travel workspace</h2>
+            <p>Save your trips, preferences, and guide conversations in MongoDB Atlas.</p>
+          </div>
+
+          <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
+            <button id="tab-signin" class="auth-tab is-active" type="button" role="tab" aria-selected="true">Sign In</button>
+            <button id="tab-signup" class="auth-tab" type="button" role="tab" aria-selected="false">Create Account</button>
+          </div>
+
+          <div id="auth-error-box" class="auth-error-box" role="alert"></div>
+
+          <!-- Sign In Form -->
+          <form id="signin-form" class="stack-form">
+            <div class="field-group">
+              <label for="signin-email">Email or User ID</label>
+              <input id="signin-email" type="text" placeholder="you@example.com" autocomplete="username" required />
+            </div>
+            <div class="field-group">
+              <label for="signin-password">Password</label>
+              <div class="password-input-wrap">
+                <input id="signin-password" type="password" placeholder="Enter your password" autocomplete="current-password" required />
+                <button class="password-toggle-btn js-toggle-password" type="button" data-target="signin-password" aria-label="Show password">Show</button>
+              </div>
+            </div>
+            <button id="signin-submit-btn" class="btn-search-cta" type="submit">SIGN IN TO LAYA →</button>
+          </form>
+
+          <!-- Create Account Form -->
+          <form id="signup-form" class="stack-form" style="display: none;">
+            <div class="field-group">
+              <label for="signup-name">Full Name</label>
+              <input id="signup-name" type="text" placeholder="e.g., Shashank" autocomplete="name" required />
+            </div>
+            <div class="field-group">
+              <label for="signup-email">Email Address</label>
+              <input id="signup-email" type="email" placeholder="you@example.com" autocomplete="email" required />
+            </div>
+            <div class="field-group">
+              <label for="signup-password">Password (min 6 characters)</label>
+              <div class="password-input-wrap">
+                <input id="signup-password" type="password" minlength="6" placeholder="Create a secure password" autocomplete="new-password" required />
+                <button class="password-toggle-btn js-toggle-password" type="button" data-target="signup-password" aria-label="Show password">Show</button>
+              </div>
+            </div>
+            <button id="signup-submit-btn" class="btn-search-cta" type="submit">CREATE ACCOUNT &amp; CONTINUE →</button>
+          </form>
         </div>
-
-        <div id="auth-error-box" class="auth-error-box" role="alert"></div>
-
-        <!-- Sign In Form -->
-        <form id="signin-form" class="stack-form">
-          <div class="field-group">
-            <label for="signin-email">Email or User ID</label>
-            <input id="signin-email" type="text" placeholder="you@example.com" autocomplete="username" required />
-          </div>
-          <div class="field-group">
-            <label for="signin-password">Password</label>
-            <input id="signin-password" type="password" placeholder="Enter your password" autocomplete="current-password" required />
-          </div>
-          <button id="signin-submit-btn" class="btn-search-cta" type="submit">SIGN IN TO LAYA →</button>
-        </form>
-
-        <!-- Create Account Form -->
-        <form id="signup-form" class="stack-form" style="display: none;">
-          <div class="field-group">
-            <label for="signup-name">Full Name</label>
-            <input id="signup-name" type="text" placeholder="e.g., Shashank" autocomplete="name" required />
-          </div>
-          <div class="field-group">
-            <label for="signup-email">Email Address</label>
-            <input id="signup-email" type="email" placeholder="you@example.com" autocomplete="email" required />
-          </div>
-          <div class="field-group">
-            <label for="signup-password">Password (min 6 characters)</label>
-            <input id="signup-password" type="password" minlength="6" placeholder="Create a secure password" autocomplete="new-password" required />
-          </div>
-          <button id="signup-submit-btn" class="btn-search-cta" type="submit">CREATE ACCOUNT & CONTINUE →</button>
-        </form>
       </div>
     </div>
   </section>
@@ -90,71 +188,138 @@
   <!-- AUTHENTICATED MAIN APPLICATION -->
   <div id="main-app" class="main-app" style="display: none;">
     <header class="navbar">
-      <div class="brand-lockup">
-        <div class="brand-badge">TP</div>
-        <span>Laya</span>
-      </div>
+      <div class="navbar-inner">
+        <div class="brand-lockup">
+          <div class="brand-badge" aria-hidden="true">✦</div>
+          <div class="brand-text">
+            <span>Laya</span>
+            <small>Personal Guide</small>
+          </div>
+        </div>
 
-      <div class="app-menu-wrap">
-        <button id="app-menu-toggle" class="app-menu-toggle" type="button" aria-expanded="false" aria-controls="app-menu">Menu</button>
-        <nav id="app-menu" class="app-menu" aria-label="Laya tools" hidden>
+        <nav class="nav-segmented" aria-label="Primary navigation">
+          <button class="seg-btn is-active" data-page="guide" type="button" aria-current="page">AI Guide</button>
           <button class="seg-btn" data-page="fares" type="button">Fare Search</button>
-          <button class="seg-btn is-active" data-page="guide" type="button">AI Guide</button>
           <button class="seg-btn" data-page="trips" type="button">My Trips</button>
           <button class="seg-btn" data-page="history" type="button">Preferences &amp; History</button>
         </nav>
-      </div>
 
-      <div class="nav-right">
-        <span id="db-health-pill" class="status-pill is-online">Checking Atlas...</span>
-        <span class="user-pill">Hi, <strong id="user-name-badge">Traveler</strong></span>
-        <button id="replay-intro-btn" class="btn-nav-ghost" type="button">3D</button>
-        <button id="signout-btn" class="btn-nav-ghost" type="button">Sign Out</button>
+        <div class="nav-right">
+          <span id="db-health-pill" class="status-pill is-online">Checking Atlas...</span>
+          <span class="user-pill">Hi, <strong id="user-name-badge">Traveler</strong></span>
+          <button id="replay-intro-btn" class="btn-nav-ghost" type="button" title="Replay 3D Worlds">3D Worlds</button>
+          <button id="signout-btn" class="btn-nav-ghost" type="button">Sign Out</button>
+
+          <div class="app-menu-wrap">
+            <button id="app-menu-toggle" class="app-menu-toggle" type="button" aria-expanded="false" aria-controls="app-menu">Menu</button>
+            <nav id="app-menu" class="app-menu" aria-label="Laya mobile navigation" hidden>
+              <button class="seg-btn is-active" data-page="guide" type="button" aria-current="page">AI Guide</button>
+              <button class="seg-btn" data-page="fares" type="button">Fare Search</button>
+              <button class="seg-btn" data-page="trips" type="button">My Trips</button>
+              <button class="seg-btn" data-page="history" type="button">Preferences &amp; History</button>
+            </nav>
+          </div>
+        </div>
       </div>
     </header>
 
     <main class="container">
-      <section id="voice-home-panel" class="voice-home-panel" aria-label="Voice travel assistant">
-          <p class="voice-home-eyebrow">YOUR TRAVEL ASSISTANT</p>
-          <h1 id="voice-home-title">Where would you like to go?</h1>
-          <p id="voice-home-subtitle">Tap the mic and tell me what you need. I will listen, help plan, and talk you through it.</p>
-          <button id="main-voice-btn" class="main-voice-btn" type="button" aria-label="Start voice conversation" aria-pressed="false"><span class="main-voice-glyph" aria-hidden="true"></span><span class="main-voice-label">Tap to talk</span></button>
-          <label class="voice-language-inline main-voice-language" for="voice-language">Voice language
-            <select id="voice-language" aria-label="Speech recognition language">
-              <option value="en-IN">English (India)</option><option value="hi-IN">Hindi</option><option value="en-US">English (US)</option>
-            </select>
-          </label>
-          <p id="voice-status" class="voice-status voice-home-status" role="status" aria-live="polite">Your microphone starts only when you tap the button.</p>
-          <div id="voice-transcript" class="voice-transcript" aria-live="polite"></div>
-          <button id="voice-manual-toggle" class="voice-manual-toggle" type="button">Show trip planning form</button>
-      </section>
-
-
-      <section id="page-fares" class="page-section">
-        <div class="wizard-card" style="max-width:850px;margin:36px auto">
-          <span class="hero-kicker">COMPARE TRANSPORT FARES</span>
-          <h1>Find a fare for your journey</h1>
-          <p>Search fares only. Laya does not reserve or sell tickets. Your location is used only after you request it, for this lookup.</p>
-            <div class="field-group"><label for="fare-origin">Origin</label><input id="fare-origin" maxlength="200" placeholder="City or transport origin" required></div>
-          <button id="fare-current-location" class="btn-nav-ghost" type="button">Use my current location</button>
-          <p id="fare-location-help" class="wizard-hint">Your browser will ask for location permission after you click. We use it once to identify a nearby city, then show the result here for you to edit. You can type an origin instead.</p>
-          <form id="fare-search-form" class="stack-form">
-            <div class="field-group"><label for="fare-destination">Destination</label><input id="fare-destination" maxlength="200" required placeholder="Where are you going?"></div>
-            <div class="field-group"><label for="fare-date">Travel date</label><input id="fare-date" type="date" required></div>
-            <div class="field-group"><label for="fare-mode">Transport</label><select id="fare-mode"><option value="all">All modes</option><option value="flights">Flights</option><option value="buses">Buses</option><option value="trains">Trains</option></select></div>
-            <button id="fare-search-button" class="btn-search-cta" type="submit">SEARCH FARES</button>
-          </form>
-          <div id="fare-results" aria-live="polite"></div>
+      <!-- HERO SECTION: Large Travel Background Image + Dark Gradient + Voice Concierge -->
+      <section id="voice-home-panel" class="voice-home-panel travel-hero" aria-label="Travel hero and voice assistant">
+        <img class="hero-bg-img" src="/static/assets/hero-travel.jpg" alt="" aria-hidden="true" fetchpriority="high" decoding="async" />
+        <div class="hero-scrim" aria-hidden="true"></div>
+        <div class="hero-content">
+          <div class="voice-panel-main">
+            <button id="main-voice-btn" class="main-voice-btn" type="button" aria-label="Start voice conversation" aria-pressed="false">
+              <span class="main-voice-glyph" aria-hidden="true"></span>
+              <span class="main-voice-label">Tap to talk</span>
+            </button>
+            <div class="voice-copy-block">
+              <p class="voice-home-eyebrow">PERSONAL AI TRAVEL CONCIERGE</p>
+              <h1 id="voice-home-title">Where would you like to go?</h1>
+              <p id="voice-home-subtitle">Tap the mic to speak with Laya, or plan your next journey below.</p>
+            </div>
+            <div class="voice-controls-cluster">
+              <label class="voice-language-inline main-voice-language" for="voice-language">
+                <span>Language</span>
+                <select id="voice-language" aria-label="Speech recognition language">
+                  <option value="en-IN">English (India)</option>
+                  <option value="hi-IN">Hindi</option>
+                  <option value="en-US">English (US)</option>
+                </select>
+              </label>
+              <button id="voice-manual-toggle" class="voice-manual-toggle" type="button">Voice focus mode</button>
+            </div>
+          </div>
+          <div class="voice-feedback-row">
+            <p id="voice-status" class="voice-status voice-home-status" role="status" aria-live="polite">Your microphone starts only when you tap the button.</p>
+            <div id="voice-transcript" class="voice-transcript" aria-live="polite"></div>
+          </div>
         </div>
       </section>
+
+      <!-- PAGE: FARE SEARCH -->
+      <section id="page-fares" class="page-section">
+        <div class="wizard-card fares-card">
+          <div class="fares-header">
+            <div>
+              <span class="hero-kicker">COMPARE TRANSPORT FARES</span>
+              <h1>Find a fare for your journey</h1>
+              <p class="muted-dark">Search configured flight and train fares. Laya compares available options and never reserves or sells tickets.</p>
+            </div>
+            <button id="fare-current-location" class="btn-outline-sm" type="button">📍 Use my current location</button>
+          </div>
+
+          <p id="fare-location-help" class="wizard-hint">
+            Your browser asks for permission only when you click “Use my current location”, then resolves a nearby city for you to review or edit.
+          </p>
+
+          <form id="fare-search-form" class="fare-form-grid">
+            <div class="field-group">
+              <label for="fare-origin">Origin</label>
+              <input id="fare-origin" maxlength="200" placeholder="City or transport origin" required />
+            </div>
+            <div class="field-group">
+              <label for="fare-destination">Destination</label>
+              <input id="fare-destination" maxlength="200" required placeholder="Where are you going?" />
+            </div>
+            <div class="field-group">
+              <label for="fare-date">Travel date</label>
+              <input id="fare-date" type="date" required />
+            </div>
+            <div class="field-group">
+              <label for="fare-mode">Transport</label>
+              <select id="fare-mode">
+                <option value="all">All modes</option>
+                <option value="flights">Flights</option>
+                <option value="buses">Buses</option>
+                <option value="trains">Trains</option>
+              </select>
+            </div>
+            <div class="fare-submit-wrap">
+              <button id="fare-search-button" class="btn-search-cta" type="submit">SEARCH FARES →</button>
+            </div>
+          </form>
+
+          <div id="fare-results" class="fare-results-wrap" aria-live="polite"></div>
+        </div>
+      </section>
+
       <!-- PAGE 1: TWO-STEP CONVERSATIONAL AI TOURIST GUIDE -->
-      <section id="page-guide" class="page-section is-active voice-home">
-<!-- STEP 1: "Plan your trip to _____" (Single clean Place input) -->
+      <section id="page-guide" class="page-section is-active">
+        <!-- STEP 1: "Plan your trip to _____" (Single clean Place input) -->
         <div id="guide-step-place" class="wizard-stage is-active">
           <div class="wizard-card wizard-card-place">
-            <div class="ai-avatar-row">
-              <span class="ai-orb">✦</span>
-              <span class="ai-tag">YOUR AI TOURIST GUIDE · STEP 1 OF 2</span>
+            <div class="wizard-top-meta">
+              <div class="ai-avatar-row">
+                <span class="ai-orb">✦</span>
+                <span class="ai-tag">YOUR AI TOURIST GUIDE · STEP 1 OF 2</span>
+              </div>
+              <div class="stepper-pills" aria-label="Trip planning progress">
+                <span class="stepper-pill is-current">1. Destination</span>
+                <span class="stepper-sep" aria-hidden="true"></span>
+                <span class="stepper-pill">2. Dates &amp; Budget</span>
+              </div>
             </div>
 
             <p id="step1-guide-greeting" class="guide-emotion-bubble">
@@ -162,7 +327,7 @@
             </p>
 
             <form id="step-place-form" class="blank-prompt-form">
-              <h1 class="blank-sentence">
+              <h2 class="blank-sentence">
                 <span>Plan your trip to</span>
                 <span class="blank-input-wrap">
                   <textarea
@@ -173,20 +338,20 @@
                     required
                   ></textarea>
                 </span>
-              </h1>
+              </h2>
               <div id="place-suggestions-box" class="place-suggestions-box"></div>
               <p class="wizard-hint">
-                Start typing any destination to pick the exact city/region (e.g. Mysore, India or Nandi Hills, Karnataka), or enter up to 4,000 characters describing your trip!
+                Start typing any destination to pick the exact city or region (e.g., Mysore, India or Nandi Hills, Karnataka), or write up to 4,000 characters describing your ideal trip.
               </p>
 
               <div class="wizard-actions-row">
                 <span id="place-char-count" class="char-counter">0 / 4000 chars</span>
-<button id="step-place-next-btn" class="btn-search-cta" type="submit">Continue →</button>
+                <button id="step-place-next-btn" class="btn-search-cta" type="submit">Continue →</button>
               </div>
             </form>
 
             <div class="vibe-strip wizard-vibes">
-              <span class="vibe-label">Popular spots:</span>
+              <span class="vibe-label">Quick inspirations:</span>
               <button class="vibe-chip" data-place="Goa, India — quiet beaches, forts, and coastal seafood" type="button">Goa · Breeze Sea</button>
               <button class="vibe-chip" data-place="Munnar, Kerala — misty tea hills, waterfalls, and nature trails" type="button">Munnar · Jungle</button>
               <button class="vibe-chip" data-place="Jaipur, India — royal forts, palaces, and local markets" type="button">Jaipur · Heritage</button>
@@ -194,14 +359,94 @@
               <button class="vibe-chip" data-place="Paris, France — art museums, historic landmarks, and cafes" type="button">Paris</button>
             </div>
           </div>
+
+          <!-- Curated Destination Showcase Cards (Hover Zoom + Lift + Slide-up + Gradient + Heart) -->
+          <section id="dest-showcase" class="dest-showcase-section scroll-reveal" aria-label="Curated destinations">
+            <div class="dest-showcase-head">
+              <div>
+                <span class="section-eyebrow">CURATED INSPIRATION</span>
+                <h2>Popular destinations ready to explore</h2>
+              </div>
+              <p class="muted-dark">Hover to preview, save favorites, or click a destination to start planning.</p>
+            </div>
+
+            <div class="dest-cards-grid">
+              <article class="dest-card" style="--stagger: 0;" data-place="Goa, India — quiet beaches, forts, and coastal seafood">
+                <img class="dest-card-img parallax-img" src="/static/assets/dest-goa.jpg" alt="Sunset over Goa coastline with palm trees" width="800" height="600" loading="lazy" decoding="async" />
+                <div class="dest-card-scrim" aria-hidden="true"></div>
+                <button class="heart-fav-btn" type="button" data-fav-id="dest-goa" aria-label="Save Goa to favorites" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+                </button>
+                <button class="dest-card-trigger" type="button" data-place="Goa, India — quiet beaches, forts, and coastal seafood">
+                  <div class="dest-card-meta">
+                    <span class="dest-tag">Breeze Sea</span>
+                    <h3>Goa, India</h3>
+                    <p class="dest-sub">Golden beaches, Portuguese forts &amp; coastal seafood</p>
+                  </div>
+                </button>
+              </article>
+
+              <article class="dest-card" style="--stagger: 1;" data-place="Munnar, Kerala — misty tea hills, waterfalls, and nature trails">
+                <img class="dest-card-img parallax-img" src="/static/assets/dest-munnar.jpg" alt="Misty green tea hills in Munnar, Kerala" width="800" height="600" loading="lazy" decoding="async" />
+                <div class="dest-card-scrim" aria-hidden="true"></div>
+                <button class="heart-fav-btn" type="button" data-fav-id="dest-munnar" aria-label="Save Munnar to favorites" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+                </button>
+                <button class="dest-card-trigger" type="button" data-place="Munnar, Kerala — misty tea hills, waterfalls, and nature trails">
+                  <div class="dest-card-meta">
+                    <span class="dest-tag">Emerald Hills</span>
+                    <h3>Munnar, Kerala</h3>
+                    <p class="dest-sub">Misty tea estates, waterfalls &amp; spice trails</p>
+                  </div>
+                </button>
+              </article>
+
+              <article class="dest-card" style="--stagger: 2;" data-place="Jaipur, India — royal forts, palaces, and local markets">
+                <img class="dest-card-img parallax-img" src="/static/assets/dest-jaipur.jpg" alt="Amber Fort and Pink City architecture in Jaipur" width="800" height="600" loading="lazy" decoding="async" />
+                <div class="dest-card-scrim" aria-hidden="true"></div>
+                <button class="heart-fav-btn" type="button" data-fav-id="dest-jaipur" aria-label="Save Jaipur to favorites" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+                </button>
+                <button class="dest-card-trigger" type="button" data-place="Jaipur, India — royal forts, palaces, and local markets">
+                  <div class="dest-card-meta">
+                    <span class="dest-tag">Royal Heritage</span>
+                    <h3>Jaipur, India</h3>
+                    <p class="dest-sub">Amber Fort, vibrant bazaars &amp; Rajasthani flavors</p>
+                  </div>
+                </button>
+              </article>
+
+              <article class="dest-card" style="--stagger: 3;" data-place="Tokyo, Japan — vibrant districts, temples, and street food">
+                <img class="dest-card-img parallax-img" src="/static/assets/dest-tokyo.jpg" alt="Tokyo skyline and Mount Fuji at twilight" width="800" height="600" loading="lazy" decoding="async" />
+                <div class="dest-card-scrim" aria-hidden="true"></div>
+                <button class="heart-fav-btn" type="button" data-fav-id="dest-tokyo" aria-label="Save Tokyo to favorites" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+                </button>
+                <button class="dest-card-trigger" type="button" data-place="Tokyo, Japan — vibrant districts, temples, and street food">
+                  <div class="dest-card-meta">
+                    <span class="dest-tag">Metro Life</span>
+                    <h3>Tokyo, Japan</h3>
+                    <p class="dest-sub">Neon neighborhoods, historic shrines &amp; ramen alleys</p>
+                  </div>
+                </button>
+              </article>
+            </div>
+          </section>
         </div>
 
-        <!-- STEP 2: Dates & Budget (Only asks Dates and Budget) -->
+        <!-- STEP 2: Dates & Budget -->
         <div id="guide-step-details" class="wizard-stage">
           <div class="wizard-card">
-            <div class="ai-avatar-row">
-              <span class="ai-orb">✦</span>
-              <span class="ai-tag">AI TOURIST GUIDE · STEP 2 OF 2</span>
+            <div class="wizard-top-meta">
+              <div class="ai-avatar-row">
+                <span class="ai-orb">✦</span>
+                <span class="ai-tag">AI TOURIST GUIDE · STEP 2 OF 2</span>
+              </div>
+              <div class="stepper-pills" aria-label="Trip planning progress">
+                <span class="stepper-pill is-done">✓ Destination</span>
+                <span class="stepper-sep" aria-hidden="true"></span>
+                <span class="stepper-pill is-current">2. Dates &amp; Budget</span>
+              </div>
             </div>
 
             <div class="chosen-place-banner">
@@ -209,7 +454,7 @@
                 <span class="chosen-label">Planning your trip to</span>
                 <h2 id="chosen-place-preview">Goa</h2>
               </div>
-              <button id="change-place-btn" class="btn-outline-sm" type="button">← Change Place</button>
+              <button id="change-place-btn" class="btn-banner-ghost" type="button">← Change Place</button>
             </div>
 
             <p id="step2-guide-greeting" class="guide-prompt-bubble">
@@ -222,13 +467,13 @@
                   <label for="plan-start-date">Travel Dates (From → To)</label>
                   <div class="date-pair">
                     <input id="plan-start-date" type="date" required />
-                    <span class="date-arrow">→</span>
+                    <span class="date-arrow" aria-hidden="true">→</span>
                     <input id="plan-end-date" type="date" required />
                   </div>
                 </div>
 
                 <div class="field-group">
-                  <label for="plan-budget">Total Trip Budget & Currency</label>
+                  <label for="plan-budget">Total Trip Budget &amp; Currency</label>
                   <div class="budget-currency-row">
                     <select id="plan-currency" aria-label="Currency">
                       <option value="INR">INR (₹)</option>
@@ -250,13 +495,26 @@
                 </div>
               </div>
 
+              <div class="companion-picker-block">
+                <span class="companion-label">Who are you going with?</span>
+                <div class="companion-pills" role="group" aria-label="Travel companions">
+                  <button class="companion-pill" type="button" data-companion="solo">Solo</button>
+                  <button class="companion-pill" type="button" data-companion="partner">Partner</button>
+                  <button class="companion-pill" type="button" data-companion="family">Family</button>
+                  <button class="companion-pill" type="button" data-companion="friends">Friends</button>
+                  <button class="companion-pill" type="button" data-companion="colleagues">Colleagues</button>
+                  <button class="companion-pill" type="button" data-companion="group">Group</button>
+                  <button class="companion-pill" type="button" data-companion="other">Other</button>
+                </div>
+              </div>
+
               <div class="travellers-subtle-row traveller-field-grid">
                 <label class="subtle-inline" for="plan-travellers">
                   Travelers
                   <input id="plan-travellers" type="number" min="1" max="50" value="2" required />
                 </label>
                 <label class="subtle-inline" for="plan-companions">
-                  Who are you going with?
+                  Companion style
                   <select id="plan-companions" required>
                     <option value="">Choose one</option>
                     <option value="solo">Solo</option>
@@ -268,7 +526,10 @@
                     <option value="other">Other</option>
                   </select>
                 </label>
-                <button id="plan-submit-btn" class="btn-search-cta" type="submit">Guide My Trip →</button>
+                <button id="plan-submit-btn" class="btn-search-cta btn-ai-generate" type="submit">
+                  <span class="btn-spinner" aria-hidden="true"></span>
+                  <span class="btn-label">✨ Generate My Trip →</span>
+                </button>
               </div>
             </form>
           </div>
@@ -284,7 +545,7 @@
             </div>
             <div class="guide-summary-actions">
               <div class="ws-currency-wrap">
-                <label for="workspace-currency-select">Display Currency:</label>
+                <label for="workspace-currency-select">Display Currency</label>
                 <select id="workspace-currency-select">
                   <option value="USD">USD ($)</option>
                   <option value="INR">INR (₹)</option>
@@ -300,38 +561,53 @@
                   <option value="KRW">KRW (₩)</option>
                 </select>
               </div>
-              <button id="new-trip-plan-btn" class="btn-outline-sm" type="button">+ Plan New Place</button>
+              <button id="new-trip-plan-btn" class="btn-banner-ghost" type="button">+ Plan New Place</button>
             </div>
           </div>
 
           <details class="trip-edit-details">
             <summary>Edit dates, budget, or travelers</summary>
             <form id="active-trip-edit-form" class="trip-edit-form">
-              <label>Start date<input id="edit-trip-start" type="date" required></label>
-              <label>End date<input id="edit-trip-end" type="date" required></label>
-              <label>Travelers<input id="edit-trip-travellers" type="number" min="1" max="50" required></label>
-              <label>Going with<select id="edit-trip-companions" required>
-                <option value="solo">Solo</option><option value="partner">Partner</option><option value="family">Family</option>
-                <option value="friends">Friends</option><option value="colleagues">Colleagues</option><option value="group">Group</option><option value="other">Other</option>
-              </select></label>
-              <label>Total budget<input id="edit-trip-budget" type="number" min="1" step="1" required></label>
-              <label>Currency<select id="edit-trip-currency">
-                <option>INR</option><option>USD</option><option>EUR</option><option>GBP</option><option>JPY</option><option>AED</option><option>AUD</option><option>CAD</option><option>SGD</option><option>THB</option><option>CHF</option><option>KRW</option>
-              </select></label>
+              <label>Start date<input id="edit-trip-start" type="date" required /></label>
+              <label>End date<input id="edit-trip-end" type="date" required /></label>
+              <label>Travelers<input id="edit-trip-travellers" type="number" min="1" max="50" required /></label>
+              <label>Going with
+                <select id="edit-trip-companions" required>
+                  <option value="solo">Solo</option>
+                  <option value="partner">Partner</option>
+                  <option value="family">Family</option>
+                  <option value="friends">Friends</option>
+                  <option value="colleagues">Colleagues</option>
+                  <option value="group">Group</option>
+                  <option value="other">Other</option>
+                </select>
+              </label>
+              <label>Total budget<input id="edit-trip-budget" type="number" min="1" step="1" required /></label>
+              <label>Currency
+                <select id="edit-trip-currency">
+                  <option>INR</option><option>USD</option><option>EUR</option><option>GBP</option><option>JPY</option><option>AED</option><option>AUD</option><option>CAD</option><option>SGD</option><option>THB</option><option>CHF</option><option>KRW</option>
+                </select>
+              </label>
               <button class="btn-orange-sm" type="submit">Save trip changes</button>
             </form>
           </details>
+
           <div id="guide-budget-strip" class="budget-pill-strip"></div>
           <div id="guide-weather-strip" class="weather-strip"></div>
-          <section id="guide-city-tips" class="panel-card" aria-live="polite"></section>
+          <section id="guide-city-tips" class="panel-card city-tips-card" aria-live="polite"></section>
 
           <div class="guide-split-layout">
             <!-- Left: Day-by-day Tourist Guide & Stays -->
             <div class="guide-main-col">
               <div id="guide-days-container" class="guide-days-list"></div>
 
-              <div class="panel-card" style="margin-top: 20px;">
-                <h3>Recommended Stays Within Your Budget</h3>
+              <div class="panel-card stays-panel-card">
+                <div class="section-head-row">
+                  <div>
+                    <h3>Recommended Stays Within Your Budget</h3>
+                    <p class="muted-dark">Live listings filtered around your nightly stay target.</p>
+                  </div>
+                </div>
                 <div id="guide-hotels-grid" class="results-grid"></div>
               </div>
             </div>
@@ -361,7 +637,7 @@
                     id="chat-input"
                     rows="2"
                     maxlength="8000"
-                    placeholder="Tell your guide what to do or visit (e.g., skip museums, add sunset beaches & vegetarian cafes — supports 200+ chars)..."
+                    placeholder="Tell your guide what to do or visit (e.g., skip museums, add sunset beaches &amp; vegetarian cafes — supports 200+ chars)..."
                     required
                   ></textarea>
                   <div class="chat-send-row">
@@ -380,12 +656,13 @@
         <div class="panel-card">
           <div class="section-head-row">
             <div>
+              <span class="section-eyebrow">SAVED WORKSPACE</span>
               <h2>My Saved Trips (MongoDB Atlas)</h2>
               <p class="muted-dark">Open any saved trip in the AI Tourist Guide to explore or customize it.</p>
             </div>
             <button id="trips-new-btn" class="btn-orange-sm" type="button">+ Plan New Trip</button>
           </div>
-          <div id="trips-list"></div>
+          <div id="trips-list" class="trips-cards-grid"></div>
         </div>
       </section>
 
@@ -393,6 +670,7 @@
       <section id="page-history" class="page-section">
         <div class="trips-layout">
           <div class="panel-card">
+            <span class="section-eyebrow">TRAVEL PROFILE</span>
             <h2>Travel Preferences</h2>
             <form id="prefs-form" class="stack-form">
               <div class="field-group">
@@ -423,28 +701,59 @@
           </div>
 
           <div class="panel-card">
+            <span class="section-eyebrow">EXPLORED SPOTS</span>
             <h2>Recent Discovery History (MongoDB Atlas)</h2>
             <div class="history-tabs">
               <button class="history-tab is-active" data-kind="hotels" type="button">Hotels</button>
               <button class="history-tab" data-kind="places" type="button">Visiting Places</button>
               <button class="history-tab" data-kind="restaurants" type="button">Restaurants</button>
             </div>
-            <div id="history-list"></div>
+            <div id="history-list" class="history-cards-grid"></div>
           </div>
         </div>
       </section>
     </main>
 
     <footer class="site-footer">
-      <strong>Laya</strong> · Personal AI Tourist Guide · Live Places, Dining, Stays & Weather backed by MongoDB Atlas
+      <div class="footer-inner">
+        <strong>Laya</strong> · Personal AI Tourist Guide · Live Places, Dining, Stays &amp; Weather backed by MongoDB Atlas
+      </div>
     </footer>
   </div>
 
-  <div id="toast" class="toast"></div>
+  <div id="ai-gen-overlay" class="ai-gen-overlay" role="dialog" aria-modal="true" aria-labelledby="ai-gen-title" hidden>
+    <div class="ai-gen-card">
+      <div class="ai-gen-ring-wrap">
+        <svg class="ai-gen-ring" viewBox="0 0 120 120" aria-hidden="true">
+          <circle class="ai-gen-ring-bg" cx="60" cy="60" r="52" />
+          <circle id="ai-gen-ring-fg" class="ai-gen-ring-fg" cx="60" cy="60" r="52" />
+        </svg>
+        <div class="ai-gen-orbit" aria-hidden="true">
+          <span class="orbit-dot"></span>
+        </div>
+        <div id="ai-gen-icon" class="ai-gen-icon" aria-hidden="true">✈️</div>
+      </div>
+      <span class="ai-gen-badge">LAYA AI TRAVEL ARCHITECT</span>
+      <h2 id="ai-gen-title">Crafting your personalized journey</h2>
+      <p id="ai-gen-message" class="ai-gen-message" aria-live="polite">Understanding your travel preferences...</p>
+      <div class="ai-gen-progress-meta">
+        <span id="ai-gen-pct" class="ai-gen-pct">0%</span>
+      </div>
+      <ul class="ai-gen-steps" aria-hidden="true">
+        <li class="is-active" data-stage="0">Preferences</li>
+        <li data-stage="1">Destinations</li>
+        <li data-stage="2">Optimization</li>
+        <li data-stage="3">Itinerary</li>
+      </ul>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/static/vendor/three.min.js"></script>
-  <script src="/static/js/intro3d.js"></script>
-  <script src="/static/js/api.js?v=20261207-laya-voice-speed"></script>
-  <script src="/static/js/app.js?v=20261207-laya-voice-speed"></script>
+  <script src="/static/vendor/gsap.min.js"></script>
+  <script src="/static/js/intro3d.js?v=20261208-around-world"></script>
+  <script src="/static/js/api.js?v=20261208-around-world"></script>
+  <script src="/static/js/app.js?v=20261208-around-world"></script>
 </body>
 </html>
