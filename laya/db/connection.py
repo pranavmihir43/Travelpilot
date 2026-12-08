@@ -24,6 +24,10 @@ COLLECTIONS = (
     "bookings",
     "place_searches",
     "itineraries",
+    "trip_budgets",
+    "trip_packing",
+    "trip_collaborations",
+    "saved_destinations",
 )
 
 _lock = threading.RLock()
@@ -172,6 +176,34 @@ def ensure_collections_and_indexes(db: Database[Any]) -> None:
                 [("user_id", ASCENDING), ("updated_at", DESCENDING)],
                 name="idx_itineraries_user_updated",
             ),
+        ]
+    )
+
+    db["trip_budgets"].create_indexes(
+        [
+            IndexModel([("trip_id", ASCENDING)], unique=True, name="idx_trip_budgets_trip_id"),
+            IndexModel([("user_id", ASCENDING)], name="idx_trip_budgets_user_id"),
+        ]
+    )
+
+    db["trip_packing"].create_indexes(
+        [
+            IndexModel([("trip_id", ASCENDING)], unique=True, name="idx_trip_packing_trip_id"),
+            IndexModel([("user_id", ASCENDING)], name="idx_trip_packing_user_id"),
+        ]
+    )
+
+    db["trip_collaborations"].create_indexes(
+        [
+            IndexModel([("trip_id", ASCENDING)], unique=True, name="idx_collab_trip_id"),
+            IndexModel([("invite_code", ASCENDING)], unique=True, name="idx_collab_invite_code"),
+        ]
+    )
+
+    db["saved_destinations"].create_indexes(
+        [
+            IndexModel([("saved_id", ASCENDING)], unique=True, name="idx_saved_dest_id"),
+            IndexModel([("user_id", ASCENDING)], name="idx_saved_dest_user_id"),
         ]
     )
 

@@ -117,3 +117,172 @@ def test_fares_use_railcore_train_provider(monkeypatch):
     result = asyncio.run(search_fares(origin="Bengaluru", destination="Hyderabad", travel_date=date.today()+timedelta(days=1), mode="trains"))
     assert result["availability"]["trains"] == "live"
     assert result["results"][0]["journey"]["train_name"] == "Express"
+
+
+def test_airports_endpoint_resolves_sikkim_and_bengaluru():
+    from fastapi.testclient import TestClient
+    from laya.api.app import app
+
+    client = TestClient(app)
+
+    sikkim_res = client.get("/api/fares/airports", params={"q": "Sikkim"})
+    assert sikkim_res.status_code == 200
+    sikkim_data = sikkim_res.json()
+    assert sikkim_data["has_direct_airport"] is False
+    codes = [item["iata"] for item in sikkim_data["airports"]]
+    assert "IXB" in codes
+    assert "PYG" in codes
+
+    blr_res = client.get("/api/fares/airports", params={"q": "Bengaluru"})
+    assert blr_res.status_code == 200
+    blr_data = blr_res.json()
+    assert blr_data["airports"][0]["iata"] == "BLR"
+
+
+def test_fares_search_endpoint_accepts_dd_mm_yyyy_and_reports_unconfigured(monkeypatch):
+    from fastapi.testclient import TestClient
+    from laya.api.app import app
+
+    monkeypatch.setattr(
+        "laya.services.fares.get_provider_config",
+        lambda: type("C", (), {"has_flight_fares": False, "has_train_fares": False})(),
+    )
+    future_str = (date.today() + timedelta(days=5)).strftime("%d-%m-%Y")
+    client = TestClient(app)
+    res = client.post(
+        "/api/fares/search",
+        json={
+            "origin": "Bengaluru",
+            "destination": "Sikkim",
+            "travel_date": future_str,
+            "mode": "flights",
+        },
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["provider_status"]["flights"] == "unconfigured"
+    assert data["comparison"]["status"] == "provider_unconfigured"
+    assert data["selected_airports"]["origin"] == "BLR"
+    assert data["selected_airports"]["destination"] == "IXB"
+    assert data["resolved_airports"]["destination"]["has_direct_airport"] is False
+    assert data["recommended_flight_providers"]
+    assert data["external_flight_lookup_url"]
+
+
+def test_fetch_amadeus_flight_fares_parses_full_itinerary(monkeypatch):
+    import httpx
+    from laya.services.providers.fares import fetch_amadeus_flight_fares
+
+    seen_urls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        if request.url.path.endswith("/v1/security/oauth2/token"):
+            return httpx.Response(200, json={"access_token": "tok-123"})
+        if request.url.path.endswith("/v2/shopping/flight-offers"):
+            assert request.url.params["originLocationCode"] == "BLR"
+            assert request.url.params["destinationLocationCode"] == "IXB"
+            assert request.url.params["currencyCode"] == "INR"
+            return httpx.Response(
+                200,
+                json={
+                    "dictionaries": {"carriers": {"6E": "IndiGo"}},
+                    "data": [
+                        {
+                            "price": {"grandTotal": "8450.00", "currency": "INR"},
+                            "itineraries": [
+                                {
+                                    "duration": "PT4H55M",
+                                    "segments": [
+                                        {
+                                            "carrierCode": "6E",
+                                            "number": "512",
+                                            "departure": {"iataCode": "BLR", "terminal": "1", "at": "2026-12-08T06:15:00"},
+                                            "arrival": {"iataCode": "CCU", "terminal": "2", "at": "2026-12-08T08:55:00"},
+                                        },
+                                        {
+                                            "carrierCode": "6E",
+                                            "number": "891",
+                                            "departure": {"iataCode": "CCU", "terminal": "2", "at": "2026-12-08T09:50:00"},
+                                            "arrival": {"iataCode": "IXB", "at": "2026-12-08T11:10:00"},
+                                        },
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                },
+            )
+        raise AssertionError(f"Unexpected URL: {request.url}")
+
+    transport = httpx.MockTransport(handler)
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        "laya.services.providers.fares.httpx.AsyncClient",
+        lambda *args, **kwargs: real_async_client(transport=transport),
+    )
+
+    offers = asyncio.run(
+        fetch_amadeus_flight_fares(
+            origin="Bengaluru",
+            destination="Sikkim",
+            travel_date=date(2026, 12, 8),
+            client_id="cid",
+            client_secret="csec",
+            base_url="https://test.api.amadeus.com",
+            origin_iata="BLR",
+            destination_iata="IXB",
+            currency="INR",
+        )
+    )
+    assert len(offers) == 1
+    offer = offers[0]
+    assert offer["fare"] == 8450.0
+    assert offer["currency"] == "INR"
+    journey = offer["journey"]
+    assert journey["airline_code"] == "6E"
+    assert journey["airline_name"] == "Indigo"
+    assert journey["flight_number"] == "6E 512"
+    assert journey["stops"] == 1
+    assert "CCU" in journey["stop_airports"]
+    assert journey["duration_label"] == "4h 55m"
+    assert journey["duration_minutes"] == 295
+    assert journey["origin_airport"]["iata"] == "BLR"
+    assert journey["origin_airport"]["terminal"] == "1"
+    assert journey["destination_airport"]["iata"] == "IXB"
+    assert journey["booking_url"].startswith("https://")
+    assert any("/v2/shopping/flight-offers" in u for u in seen_urls)
+
+
+def test_fares_search_endpoint_returns_502_on_provider_error(monkeypatch):
+    from fastapi.testclient import TestClient
+    from laya.api.app import app
+    from laya.services.providers.fares import FlightProviderError
+
+    monkeypatch.setattr(
+        "laya.services.fares.get_provider_config",
+        lambda: type("C", (), {
+            "has_flight_fares": True,
+            "has_train_fares": False,
+            "amadeus_client_id": "id",
+            "amadeus_client_secret": "secret",
+            "amadeus_base_url": "https://test.api.amadeus.com",
+        })(),
+    )
+
+    async def fail_provider(**_kwargs):
+        raise FlightProviderError("Amadeus rejected credentials", status_code=401)
+
+    monkeypatch.setattr("laya.services.fares.fetch_amadeus_flight_fares", fail_provider)
+    client = TestClient(app)
+    res = client.post(
+        "/api/fares/search",
+        json={
+            "origin": "Bengaluru",
+            "destination": "Sikkim",
+            "travel_date": (date.today() + timedelta(days=2)).isoformat(),
+            "mode": "flights",
+        },
+    )
+    assert res.status_code == 502
+    assert "Amadeus rejected credentials" in res.json()["detail"]

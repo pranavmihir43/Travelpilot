@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from laya.api.routes import (
     agent_router,
     auth_router,
+    collab_router,
     discovery_router,
     health_router,
     preferences_router,
@@ -148,6 +149,7 @@ def create_app() -> FastAPI:
 
     application.include_router(health_router)
     application.include_router(auth_router)
+    application.include_router(collab_router)
     application.include_router(agent_router)
     application.include_router(preferences_router)
     application.include_router(discovery_router)

@@ -74,10 +74,12 @@ window.LayaAPI = (function () {
     getCurrencyRates: (base = "USD") =>
       request(`/api/currency/rates?${qs({ base })}`),
     searchFares: (payload) => request("/api/fares/search", { method: "POST", body: JSON.stringify(payload) }),
+    resolveAirports: (q) => request(`/api/fares/airports?${qs({ q })}`),
     resolveFareOrigin: (lat, lon) => request(`/api/fares/resolve-origin?${qs({ lat, lon })}`),
     searchHotels: (params) => request(`/api/search/hotels?${qs({ ...params, user_id: params?.user_id, persist: true })}`),
     searchPlaces: (params) => request(`/api/search/places?${qs({ ...params, user_id: params?.user_id })}`),
     searchRestaurants: (params) => request(`/api/search/restaurants?${qs({ ...params, user_id: params?.user_id })}`),
+    getHiddenGems: (params) => request(`/api/discovery/hidden-gems?${qs(params)}`),
     getWeather: (params) => request(`/api/weather?${qs(params)}`),
 
     // AI Tourist Guide
@@ -105,6 +107,68 @@ window.LayaAPI = (function () {
       request(`/api/trips/${encodeURIComponent(tripId)}/itinerary`, {
         method: "POST",
         body: JSON.stringify(payload || {}),
+      }),
+    regenerateDay: (tripId, dayNumber, payload) =>
+      request(`/api/trips/${encodeURIComponent(tripId)}/itinerary/days/${dayNumber}/regenerate`, {
+        method: "POST",
+        body: JSON.stringify(payload || {}),
+      }),
+    getTripBudget: (tripId, userId) =>
+      request(`/api/trips/${encodeURIComponent(tripId)}/budget?${qs({ user_id: userId })}`),
+    addTripExpense: (tripId, payload, userId) =>
+      request(`/api/trips/${encodeURIComponent(tripId)}/budget/expenses?${qs({ user_id: userId })}`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    deleteTripExpense: (tripId, expenseId, userId) =>
+      request(`/api/trips/${encodeURIComponent(tripId)}/budget/expenses/${encodeURIComponent(expenseId)}?${qs({ user_id: userId })}`, {
+        method: "DELETE",
+      }),
+
+    // Live Travel Intelligence & Flight Status
+    getIntelligence: (params) => request(`/api/intelligence?${qs(params)}`),
+    checkFlightStatus: (params) => request(`/api/intelligence/flight-status?${qs(params)}`),
+
+    // Smart Packing Assistant
+    getPackingList: (tripId, userId) =>
+      request(`/api/trips/${encodeURIComponent(tripId)}/packing?${qs({ user_id: userId })}`),
+    addPackingItem: (tripId, payload, userId) =>
+      request(`/api/trips/${encodeURIComponent(tripId)}/packing/items?${qs({ user_id: userId })}`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    togglePackingItem: (tripId, itemId, packed, userId) =>
+      request(`/api/trips/${encodeURIComponent(tripId)}/packing/items/${encodeURIComponent(itemId)}?${qs({ user_id: userId })}`, {
+        method: "PATCH",
+        body: JSON.stringify({ packed: Boolean(packed) }),
+      }),
+
+    // Dashboard, Favorites, Photo Discovery & Collaborative Group Travel
+    getDashboard: (userId) => request(`/api/dashboard?${qs({ user_id: userId })}`),
+    getFavorites: (userId) => request(`/api/favorites?${qs({ user_id: userId })}`),
+    saveFavorite: (payload) => request("/api/favorites", { method: "POST", body: JSON.stringify(payload) }),
+    removeFavorite: (destKey, userId) =>
+      request(`/api/favorites/${encodeURIComponent(destKey)}?${qs({ user_id: userId })}`, { method: "DELETE" }),
+    analyzePhoto: (payload) =>
+      request("/api/discovery/photo-analyze", { method: "POST", body: JSON.stringify(payload) }),
+    shareTripCollab: (tripId, userId) =>
+      request(`/api/collab/trips/${encodeURIComponent(tripId)}/share?${qs({ user_id: userId })}`, { method: "POST" }),
+    joinTripCollab: (payload) =>
+      request("/api/collab/join", { method: "POST", body: JSON.stringify(payload) }),
+    voteCollabDestination: (tripId, payload) =>
+      request(`/api/collab/trips/${encodeURIComponent(tripId)}/vote-destination`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    suggestCollabActivity: (tripId, payload) =>
+      request(`/api/collab/trips/${encodeURIComponent(tripId)}/suggestions`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    addCollabExpense: (tripId, payload) =>
+      request(`/api/collab/trips/${encodeURIComponent(tripId)}/expenses`, {
+        method: "POST",
+        body: JSON.stringify(payload),
       }),
   };
 })();

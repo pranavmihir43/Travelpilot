@@ -18,11 +18,18 @@ from pymongo.database import Database
 from laya.db.operations import (
     create_trip,
     get_trip,
+    get_trip_budget_doc,
     get_trip_itinerary,
+    save_trip_budget_doc,
     save_trip_itinerary,
     update_trip,
 )
 from laya.models import GeoLocation, ItineraryItem
+from laya.services.airports import resolve_airports_for_place
+from laya.services.budget import (
+    compute_smart_budget_allocation,
+    make_expense_entry,
+)
 from laya.services.currency import (
     convert_amount,
     currency_symbol,
@@ -86,6 +93,27 @@ _INTEREST_KEYWORDS: dict[str, str] = {
     "bazaar": "market",
     "wildlife": "zoo",
     "safari": "park",
+    "adventure": "waterfall",
+    "photography": "viewpoint",
+    "food exploration": "market",
+    "historical places": "monument",
+    "religious tourism": "temple",
+    "religious": "temple",
+    "spiritual": "temple",
+    "luxury": "palace",
+}
+
+_PREFERENCE_TO_OSM_CATEGORIES: dict[str, list[str]] = {
+    "adventure": ["waterfall", "viewpoint", "park"],
+    "nature": ["park", "garden", "lake", "waterfall"],
+    "beaches": ["beach"],
+    "mountains": ["viewpoint", "waterfall"],
+    "historical places": ["fort", "monument", "museum", "castle", "palace"],
+    "luxury": ["palace", "museum"],
+    "shopping": ["market"],
+    "food exploration": ["market"],
+    "photography": ["viewpoint", "waterfall", "fort"],
+    "religious tourism": ["temple", "church"],
 }
 
 _CUISINE_KEYWORDS: list[str] = [
@@ -182,27 +210,24 @@ def _compute_budget_breakdown(
     days: int,
     *,
     currency: str = "USD",
+    destination: str = "",
+    preferences: list[str] | None = None,
+    preferred_transport: str | None = None,
+    accommodation_preference: str | None = None,
+    travellers: int = 1,
+    expenses: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    curr = normalize_currency(currency)
-    sym = currency_symbol(curr)
-    nights = max(1, days - 1) if days > 1 else 1
-    stay_total = round(total_budget * 0.45, 2)
-    food_total = round(total_budget * 0.25, 2)
-    activity_total = round(total_budget - stay_total - food_total, 2)
-    decimals = 0 if curr in {"JPY", "KRW", "INR"} else 2
-    return {
-        "currency": curr,
-        "currency_symbol": sym,
-        "total_budget": round(total_budget, decimals),
-        "days": days,
-        "nights": nights,
-        "stay_total": round(stay_total, decimals),
-        "nightly_stay_budget": round(stay_total / nights, decimals),
-        "food_total": round(food_total, decimals),
-        "daily_food_budget": round(food_total / days, decimals),
-        "activity_total": round(activity_total, decimals),
-        "daily_activity_budget": round(activity_total / days, decimals),
-    }
+    return compute_smart_budget_allocation(
+        total_budget=total_budget,
+        days=days,
+        currency=currency,
+        destination=destination,
+        preferences=preferences,
+        preferred_transport=preferred_transport,
+        accommodation_preference=accommodation_preference,
+        travellers=travellers,
+        expenses=expenses,
+    )
 
 
 def _fmt_money(amount: float, currency: str) -> str:
@@ -526,11 +551,54 @@ def _format_stop_tip(item: dict[str, Any], slot: str, destination: str) -> str:
     return intro
 
 
+_SLOT_SCHEDULE: dict[str, str] = {
+    "stay": "Check-in 01:00 PM · Base Accommodation",
+    "morning": "09:00 AM – 12:30 PM",
+    "afternoon": "02:00 PM – 05:30 PM",
+    "evening": "07:30 PM – 09:30 PM",
+    "flexible": "Flexible timing",
+}
+
+
+def _extract_map_waypoints(days_guide: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    waypoints: list[dict[str, Any]] = []
+    seen_coords: set[tuple[float, float, str]] = set()
+    order = 1
+    for day in days_guide:
+        dnum = int(day.get("day_number") or 1)
+        for stop in day.get("stops") or []:
+            lat = stop.get("latitude")
+            lon = stop.get("longitude")
+            if lat is None or lon is None:
+                continue
+            key = (round(float(lat), 5), round(float(lon), 5), str(stop.get("title") or ""))
+            if key in seen_coords:
+                continue
+            seen_coords.add(key)
+            waypoints.append(
+                {
+                    "order": order,
+                    "day_number": dnum,
+                    "title": stop.get("title"),
+                    "item_type": stop.get("item_type"),
+                    "time_slot": stop.get("time_slot"),
+                    "schedule_window": stop.get("schedule_window"),
+                    "latitude": float(lat),
+                    "longitude": float(lon),
+                    "address": stop.get("address"),
+                    "wikipedia_url": stop.get("wikipedia_url"),
+                }
+            )
+            order += 1
+    return waypoints
+
+
 def _synthesize_days_guide(
     *,
     destination: str,
     itinerary: dict[str, Any],
     weather_days: list[dict[str, Any]],
+    budget_breakdown: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     by_day: dict[int, list[dict[str, Any]]] = {}
     for item in itinerary.get("items") or []:
@@ -539,6 +607,10 @@ def _synthesize_days_guide(
 
     wx_by_date = {str(w.get("date")): w for w in weather_days if w.get("date")}
     days_out: list[dict[str, Any]] = []
+    curr = (budget_breakdown or {}).get("currency", "USD")
+    daily_food = float((budget_breakdown or {}).get("daily_food_budget") or 0.0)
+    daily_act = float((budget_breakdown or {}).get("daily_activity_budget") or 0.0)
+    nightly_stay = float((budget_breakdown or {}).get("nightly_stay_budget") or 0.0)
 
     for day_num in sorted(by_day.keys()):
         day_items = by_day[day_num]
@@ -559,15 +631,30 @@ def _synthesize_days_guide(
         )
 
         stops: list[dict[str, Any]] = []
+        place_slots = sum(1 for it in day_items if it.get("item_type") == "place")
         for it in day_items:
             details = it.get("details") or {}
+            slot = str(it.get("time_slot") or "flexible")
+            itype = str(it.get("item_type") or "place")
+            est_cost = None
+            if budget_breakdown:
+                if itype == "hotel":
+                    est_cost = round(nightly_stay, 2)
+                elif itype == "restaurant":
+                    est_cost = round(daily_food * 0.55, 2)
+                elif itype == "place":
+                    est_cost = round(daily_act / max(1, place_slots), 2)
             stops.append(
                 {
-                    "time_slot": it.get("time_slot", "flexible"),
-                    "item_type": it.get("item_type", "place"),
+                    "time_slot": slot,
+                    "schedule_window": _SLOT_SCHEDULE.get(slot, "Flexible timing"),
+                    "item_type": itype,
                     "title": it.get("title"),
                     "address": it.get("location") or details.get("address") or destination,
-                    "guide_tip": _format_stop_tip(it, str(it.get("time_slot", "")), destination),
+                    "guide_tip": _format_stop_tip(it, slot, destination),
+                    "estimated_cost": est_cost,
+                    "cost_currency": curr if est_cost is not None else None,
+                    "cost_is_estimate": True,
                     "latitude": details.get("latitude"),
                     "longitude": details.get("longitude"),
                     "wikipedia_url": details.get("wikipedia_url"),
@@ -584,6 +671,7 @@ def _synthesize_days_guide(
                 "date": day_date,
                 "headline": headline,
                 "weather_summary": wx_str,
+                "estimated_day_total": round(sum(float(s.get("estimated_cost") or 0) for s in stops), 2) if budget_breakdown else None,
                 "stops": stops,
             }
         )
@@ -693,12 +781,17 @@ async def plan_guided_trip_service(
     longitude: float | None = None,
     bounding_box: list[float] | None = None,
     resolved_label: str | None = None,
+    origin: str | None = None,
+    preferences: list[str] | None = None,
+    preferred_transport: str | None = None,
+    accommodation_preference: str | None = None,
+    experience_type: str | None = None,
     user_id: str = "traveler",
     user_name: str | None = None,
     gender: str = "neutral",
     db: Database[Any] | None = None,
 ) -> dict[str, Any]:
-    """Run the full 2-step AI Tourist Guide planner and save trip + itinerary in MongoDB."""
+    """Run the AI Smart Trip Planner and persist trip, itinerary & smart budget in MongoDB."""
     clean_query = place_query.strip()
     if not clean_query:
         raise ValueError("Please tell me where you want to plan your trip.")
@@ -711,8 +804,31 @@ async def plan_guided_trip_service(
 
     raw_days = (end_dt - start_dt).days + 1
     num_days = min(14, max(1, raw_days))
-    breakdown = _compute_budget_breakdown(float(total_budget), raw_days, currency=curr)
     parsed = _extract_preferences_from_text(clean_query)
+
+    pref_list = [p.strip() for p in (preferences or []) if p and p.strip()]
+    merged_categories = list(parsed["categories"])
+    for p in pref_list:
+        for mapped_cat in _PREFERENCE_TO_OSM_CATEGORIES.get(p.lower(), []):
+            if mapped_cat not in merged_categories and mapped_cat not in parsed["excluded_categories"]:
+                merged_categories.append(mapped_cat)
+    hotel_type_pref = (accommodation_preference or parsed["hotel_type"] or "").strip().lower() or None
+    if hotel_type_pref == "any":
+        hotel_type_pref = None
+    cuisine_pref = parsed["cuisine"]
+    if not cuisine_pref and any(p.lower() in {"food exploration", "food"} for p in pref_list):
+        cuisine_pref = None  # Keep broad local dining matches
+
+    breakdown = _compute_budget_breakdown(
+        float(total_budget),
+        raw_days,
+        currency=curr,
+        destination=resolved_label or clean_query,
+        preferences=pref_list,
+        preferred_transport=preferred_transport,
+        accommodation_preference=hotel_type_pref,
+        travellers=travellers,
+    )
 
     # Fetch live FX rates relative to USD for real multi-currency conversion
     try:
@@ -767,7 +883,7 @@ async def plan_guided_trip_service(
                 location=short_dest,
                 budget=nightly_budget_usd,
                 guest_count=travellers,
-                hotel_type=parsed["hotel_type"],
+                hotel_type=hotel_type_pref,
                 user_id=user_id,
                 persist_search=True,
                 limit=6,
@@ -782,7 +898,7 @@ async def plan_guided_trip_service(
         try:
             res = await search_restaurants_service(
                 short_dest,
-                cuisine=parsed["cuisine"],
+                cuisine=cuisine_pref,
                 limit=min(18, num_days + 4),
                 user_id=user_id,
                 persist_search=True,
@@ -806,11 +922,19 @@ async def plan_guided_trip_service(
             logger.warning("Weather lookup failed in guide planner: %s", exc)
             return {"days": []}
 
-    hotels_res, (places, _places_src), restaurants, weather_obj = await asyncio.gather(
+    async def _safe_airports(place_name: str | None) -> dict[str, Any] | None:
+        if not place_name or not place_name.strip():
+            return None
+        try:
+            return await resolve_airports_for_place(place_name.strip())
+        except Exception:
+            return None
+
+    hotels_res, (places, _places_src), restaurants, weather_obj, dest_airports, origin_airports = await asyncio.gather(
         _safe_hotels(),
         _gather_places_for_guide(
             short_dest,
-            categories=parsed["categories"],
+            categories=merged_categories,
             excluded=parsed["excluded_categories"],
             limit=min(25, num_days * 2 + 4),
             user_id=user_id,
@@ -819,6 +943,8 @@ async def plan_guided_trip_service(
         ),
         _safe_restaurants(),
         _safe_weather(),
+        _safe_airports(short_dest),
+        _safe_airports(origin),
     )
 
     hotels = list(hotels_res.get("hotels") or [])
@@ -900,6 +1026,22 @@ async def plan_guided_trip_service(
         destination=short_dest,
         itinerary=itinerary,
         weather_days=weather_days,
+        budget_breakdown=breakdown,
+    )
+    map_waypoints = _extract_map_waypoints(days_guide)
+    save_trip_budget_doc(
+        str(trip["trip_id"]),
+        user_id,
+        {
+            "currency": curr,
+            "total_budget": float(total_budget),
+            "preferences": pref_list,
+            "preferred_transport": preferred_transport,
+            "accommodation_preference": hotel_type_pref,
+            "experience_type": experience_type,
+            "expenses": [],
+        },
+        db=db,
     )
     guide_message = _build_guide_summary_message(
         destination=display_dest,
@@ -907,7 +1049,7 @@ async def plan_guided_trip_service(
         weather_advice=weather_advice,
         selected_hotel=selected_hotel,
         days_guide=days_guide,
-        detected_interests=parsed["categories"],
+        detected_interests=pref_list or merged_categories,
         gender=gender,
         user_name=user_name,
     )
@@ -918,11 +1060,32 @@ async def plan_guided_trip_service(
         guide_message += f"\n\n**Local food to try in {india_city_guide['city']}:** {dishes}."
         guide_message += f"\n**Getting around:** {transit_modes}. Check current routes and service status before setting out."
 
+    dest_primary_ap = (dest_airports or {}).get("airports", [None])[0]
+    orig_primary_ap = (origin_airports or {}).get("airports", [None])[0]
+    transport_recommendations = {
+        "origin": origin.strip() if origin and origin.strip() else None,
+        "preferred_mode": preferred_transport or "flexible",
+        "origin_airport": orig_primary_ap,
+        "destination_airport": dest_primary_ap,
+        "airport_note": (dest_airports or {}).get("note"),
+        "local_transit": india_city_guide.get("transit") if india_city_guide else [],
+        "experience_type": experience_type,
+    }
+
     return {
         "trip": trip,
         "resolved_destination": display_dest,
         "short_destination": short_dest,
+        "destination_coords": {"latitude": geo.latitude, "longitude": geo.longitude},
         "local_greeting": get_local_destination_greeting(short_dest, gender=gender),
+        "planner_profile": {
+            "origin": origin.strip() if origin and origin.strip() else None,
+            "preferences": pref_list,
+            "preferred_transport": preferred_transport,
+            "accommodation_preference": hotel_type_pref,
+            "experience_type": experience_type,
+        },
+        "transport_recommendations": transport_recommendations,
         "budget_breakdown": breakdown,
         "exchange_rates": usd_rates,
         "fx_source": fx_data.get("source", "live"),
@@ -931,13 +1094,14 @@ async def plan_guided_trip_service(
         "hotels": hotels,
         "itinerary": itinerary,
         "days_guide": days_guide,
+        "map_waypoints": map_waypoints,
         "guide_message": guide_message,
         "india_city_guide": india_city_guide,
         "suggested_prompts": [
-            f"Focus on hidden gems & outdoor spots in {short_dest}",
-            f"Recommend top local food & cafes in {short_dest}",
-            "What should I pack for this weather?",
-            "Show budget-friendly stays and tips to save money",
+            f"Find beautiful places near my hotel in {short_dest}",
+            "Can you reduce my trip budget by 20%?",
+            "Replace tomorrow's activities with adventure activities",
+            f"Find hidden gems in {short_dest}",
         ],
     }
 
@@ -951,12 +1115,14 @@ async def chat_with_guide_service(
     end_date: str | None = None,
     total_budget: float | None = None,
     currency: str | None = None,
+    latitude: float | None = None,
+    longitude: float | None = None,
     user_id: str = "traveler",
     user_name: str | None = None,
     gender: str = "neutral",
     db: Database[Any] | None = None,
 ) -> dict[str, Any]:
-    """Handle rich conversational follow-up instructions (including 200-8000+ char prompts)."""
+    """AI Travel Copilot: handles itinerary awareness, budget cuts, day replacements, proximity & hidden gems."""
     clean_msg = message.strip()
     if not clean_msg:
         raise ValueError("Message cannot be empty.")
@@ -964,6 +1130,7 @@ async def chat_with_guide_service(
     persona = _persona_strings(gender, user_name)
     trip = get_trip(trip_id, user_id=user_id, db=db) if trip_id else None
     itinerary = get_trip_itinerary(trip_id, user_id=user_id, db=db) if trip_id else None
+    budget_doc = get_trip_budget_doc(trip_id, db=db) if trip_id else None
 
     active_dest = (
         (trip.get("destination") if trip else None)
@@ -974,8 +1141,14 @@ async def chat_with_guide_service(
     active_budget = float(total_budget or (trip.get("total_budget") if trip else 1200.0))
     active_start = start_date or (trip.get("start_date") if trip else None)
     active_end = end_date or (trip.get("end_date") if trip else None)
+    days = 3
+    if active_start and active_end:
+        try:
+            days = max(1, (date.fromisoformat(active_end) - date.fromisoformat(active_start)).days + 1)
+        except ValueError:
+            days = 3
 
-    # Check if the user asked to switch destination explicitly
+    # Check explicit destination switch
     switch_match = re.search(
         r"(?:switch|change|instead|plan\s+(?:a|my)?\s*trip)\s+(?:to|for)\s+([A-Za-z][A-Za-z\s,]{1,60})",
         clean_msg,
@@ -986,17 +1159,45 @@ async def chat_with_guide_service(
         if trip:
             trip = update_trip(trip["trip_id"], destination=active_dest, user_id=user_id, db=db)
 
-    # Check if user updated budget in message
-    budget_match = re.search(r"(?:budget|spend|under)\s*(?:of|to|is|=)?\s*\$?\s*(\d{2,7})", clean_msg, flags=re.IGNORECASE)
-    if budget_match:
+    # Check percentage budget cut (e.g., "reduce my trip budget by 20%") or explicit target budget
+    pct_cut_match = re.search(
+        r"(?:reduce|cut|lower|decrease|trim|slash)\b.{0,35}?\b(\d{1,2})\s*%",
+        clean_msg,
+        flags=re.IGNORECASE,
+    )
+    budget_match = re.search(r"(?:budget|spend|under)\s*(?:of|to|is|=)?\s*(?:\$|₹|€|£)?\s*(\d{2,7})", clean_msg, flags=re.IGNORECASE)
+    budget_changed = False
+    if pct_cut_match:
+        pct = min(80.0, max(5.0, float(pct_cut_match.group(1))))
+        active_budget = round(active_budget * (1.0 - pct / 100.0), 2)
+        budget_changed = True
+        if trip:
+            trip = update_trip(trip["trip_id"], total_budget=active_budget, user_id=user_id, db=db)
+    elif budget_match:
         new_b = float(budget_match.group(1))
         if new_b > 0:
             active_budget = new_b
+            budget_changed = True
             if trip:
                 trip = update_trip(trip["trip_id"], total_budget=active_budget, user_id=user_id, db=db)
 
     parsed = _extract_preferences_from_text(clean_msg)
     lower = clean_msg.lower()
+
+    # Detect targeted single-day edit (e.g., "replace tomorrow's activities with adventure activities" or "day 2")
+    day_target: int | None = None
+    day_num_match = re.search(r"\bday\s*(\d{1,2})\b", lower)
+    if day_num_match:
+        day_target = min(days, max(1, int(day_num_match.group(1))))
+    elif re.search(r"\btomorrow'?s?\b", lower):
+        day_target = 2 if days >= 2 else 1
+
+    wants_hidden_gems = _mentions_any_phrase(
+        lower,
+        ("hidden gem", "hidden gems", "offbeat", "less crowded", "secret spot", "secret places", "waterfalls", "beautiful places near"),
+    )
+    near_hotel = _mentions_any_phrase(lower, ("near my hotel", "near hotel", "around my hotel", "close to my hotel", "near my stay"))
+    near_me = _mentions_any_phrase(lower, ("near my current location", "near me", "around me", "nearby", "closest"))
 
     wants_food = _mentions_any_phrase(
         lower,
@@ -1014,14 +1215,21 @@ async def chat_with_guide_service(
         lower,
         ("local bus", "metro", "public transport", "get around", "getting around", "transit", "local train", "city bus"),
     )
-    wants_rebuild = _mentions_any_phrase(
-        lower,
-        ("rebuild", "update itinerary", "regenerate", "customize", "focus on", "skip", "replace", "instead of", "swap", "change plan"),
-    ) or bool(switch_match) or bool(budget_match)
-    wants_places = _mentions_any_phrase(
-        lower,
-        ("place", "places", "visit", "see", "what to do", "things to do", "attraction", "attractions", "spot", "spots", "hidden gem", "guide", "day", "itinerary", "tour", "explore", "exploring"),
-    ) or bool(parsed["categories"])
+    wants_replace_day = bool(day_target and _mentions_any_phrase(lower, ("replace", "swap", "change", "update", "make")))
+    wants_rebuild = (
+        _mentions_any_phrase(
+            lower,
+            ("rebuild", "update itinerary", "regenerate", "customize", "focus on", "skip", "replace", "instead of", "swap", "change plan"),
+        )
+        or bool(switch_match)
+    ) and not wants_replace_day
+    wants_places = (
+        _mentions_any_phrase(
+            lower,
+            ("place", "places", "visit", "see", "what to do", "things to do", "attraction", "attractions", "spot", "spots", "hidden gem", "guide", "day", "itinerary", "tour", "explore", "exploring"),
+        )
+        or bool(parsed["categories"])
+    )
     greeting_text = " ".join(re.sub(r"[^a-z]+", " ", lower).split())
     is_greeting = bool(
         re.fullmatch(
@@ -1030,23 +1238,101 @@ async def chat_with_guide_service(
             r"what s up|whats up|how are you)(?:\s+(?:there|laya|guide|assistant|friend|[a-z]{2,20}|(?:lets|let s|let us)\s+(?:chat|talk|discuss)))?",
             greeting_text,
         )
-    ) and not (wants_food or wants_hotels or wants_weather or wants_places or wants_rebuild)
+    ) and not (wants_food or wants_hotels or wants_weather or wants_places or wants_rebuild or wants_replace_day or budget_changed)
     is_thanks = _mentions_any_phrase(lower, ("thank", "thanks", "thx", "appreciate", "awesome", "love it", "amazing"))
     is_nervous = _mentions_any_phrase(lower, ("nervous", "worried", "confused", "scared", "first time", "solo", "overwhelmed", "help me"))
 
-    days = 3
-    if active_start and active_end:
-        try:
-            days = max(1, (date.fromisoformat(active_end) - date.fromisoformat(active_start)).days + 1)
-        except ValueError:
-            days = 3
-    breakdown = _compute_budget_breakdown(active_budget, days, currency=active_currency)
+    breakdown = _compute_budget_breakdown(
+        active_budget,
+        days,
+        currency=active_currency,
+        destination=active_dest,
+        preferences=(budget_doc or {}).get("preferences"),
+        preferred_transport=(budget_doc or {}).get("preferred_transport"),
+        accommodation_preference=(budget_doc or {}).get("accommodation_preference"),
+        travellers=int(trip.get("number_of_travellers") or 1) if trip else 1,
+        expenses=(budget_doc or {}).get("expenses") or [],
+    )
+    if trip and budget_changed:
+        save_trip_budget_doc(
+            str(trip["trip_id"]),
+            user_id,
+            {**(budget_doc or {}), "total_budget": active_budget, "currency": active_currency},
+            db=db,
+        )
+
+    hotel_ref = (itinerary or {}).get("selected_hotel") or {}
+    anchor_lat = latitude if (near_me and latitude is not None) else (hotel_ref.get("latitude") if near_hotel else None)
+    anchor_lon = longitude if (near_me and longitude is not None) else (hotel_ref.get("longitude") if near_hotel else None)
+    if anchor_lat is None and latitude is not None:
+        anchor_lat = latitude
+        anchor_lon = longitude
 
     reply_sections: list[str] = []
-    cards: dict[str, list[dict[str, Any]]] = {"places": [], "restaurants": [], "hotels": []}
+    cards: dict[str, list[dict[str, Any]]] = {"places": [], "restaurants": [], "hotels": [], "hidden_gems": []}
     india_city_guide = get_india_city_guide(active_dest)
     weather_obj: dict[str, Any] | None = None
     updated_days_guide: list[dict[str, Any]] | None = None
+    map_waypoints: list[dict[str, Any]] | None = None
+
+    if budget_changed:
+        cut_note = f" (trimmed by {pct_cut_match.group(1)}%)" if pct_cut_match else ""
+        reply_sections.append(
+            f"💰 **Budget recalculated{cut_note}:** New target is **{_fmt_money(active_budget, active_currency)}** "
+            f"(Hotels ~{_fmt_money(breakdown['stay_total'], active_currency)}, Food ~{_fmt_money(breakdown['food_total'], active_currency)}, "
+            f"Transport & Activities ~{_fmt_money(breakdown['activity_total'], active_currency)}). Your Smart Budget Optimizer has been updated."
+        )
+        if trip and itinerary:
+            updated_days_guide = _synthesize_days_guide(
+                destination=active_dest,
+                itinerary=itinerary,
+                weather_days=list(itinerary.get("weather_summary") or []),
+                budget_breakdown=breakdown,
+            )
+            map_waypoints = _extract_map_waypoints(updated_days_guide)
+
+    if trip and wants_replace_day and day_target:
+        regen = await regenerate_day_service(
+            str(trip["trip_id"]),
+            day_target,
+            focus=clean_msg,
+            preferences=parsed["categories"],
+            user_id=user_id,
+            db=db,
+        )
+        itinerary = regen["itinerary"]
+        updated_days_guide = regen["days_guide"]
+        breakdown = regen["budget_breakdown"]
+        map_waypoints = regen["map_waypoints"]
+        day_stops = updated_days_guide[day_target - 1].get("stops", []) if day_target <= len(updated_days_guide) else []
+        stop_titles = ", ".join(s.get("title", "") for s in day_stops if s.get("title"))
+        reply_sections.append(
+            f"🔄 **Updated Day {day_target}:** Replaced Day {day_target} with fresh {', '.join(parsed['categories']) or 'tailored'} stops"
+            + (f" ({stop_titles})" if stop_titles else "")
+            + " and updated your budget estimates & 3D route."
+        )
+
+    if wants_hidden_gems:
+        from laya.services.hidden_gems import find_hidden_gems_service
+
+        try:
+            gems_res = await find_hidden_gems_service(
+                active_dest,
+                ref_lat=anchor_lat,
+                ref_lon=anchor_lon,
+                limit=6,
+            )
+            gems_list = list(gems_res.get("gems") or [])
+            cards["hidden_gems"] = gems_list
+            if gems_list:
+                ref_label = "your hotel" if near_hotel and hotel_ref.get("name") else active_dest
+                bullets = [
+                    f"• **{g['name']}** ({g.get('category_label', g['category'])}, ~{g.get('distance_km', '?')} km from {ref_label}, {g.get('visit_time', '1–2 hrs')}) — {g.get('description', '')}"
+                    for g in gems_list[:5]
+                ]
+                reply_sections.append(f"💎 **Hidden Gems & Scenic Spots in {active_dest}:**\n" + "\n".join(bullets))
+        except Exception as exc:
+            logger.warning("Hidden gems lookup failed in copilot: %s", exc)
 
     if wants_weather:
         try:
@@ -1069,6 +1355,13 @@ async def chat_with_guide_service(
             user_id=user_id,
             db=db,
         )
+        if anchor_lat is not None and anchor_lon is not None:
+            from laya.services.hidden_gems import _haversine_km
+
+            for p in places:
+                if p.get("latitude") is not None and p.get("longitude") is not None:
+                    p["distance_km"] = round(_haversine_km(float(anchor_lat), float(anchor_lon), float(p["latitude"]), float(p["longitude"])), 1)
+            places.sort(key=lambda p: (p.get("distance_km") is None, float(p.get("distance_km") or 9999)))
         cards["places"] = places[:6]
         if places:
             focus_note = (
@@ -1078,8 +1371,9 @@ async def chat_with_guide_service(
             )
             bullets = []
             for p in places[:5]:
+                dist_tag = f" (~{p['distance_km']} km away)" if p.get("distance_km") is not None else ""
                 desc = f" — {_clip(p.get('description'), 140)}" if p.get("description") else f" ({p.get('category', 'attraction')})"
-                bullets.append(f"• **{p['name']}**{desc}")
+                bullets.append(f"• **{p['name']}**{dist_tag}{desc}")
             reply_sections.append(
                 f"**Where to Go in {active_dest}**{focus_note}:\n" + "\n".join(bullets)
             )
@@ -1097,7 +1391,15 @@ async def chat_with_guide_service(
                 db=db,
             )
             restaurants = list(rest_res.get("restaurants") or [])
-            restaurants.sort(key=lambda item: (item.get("rating") is not None, float(item.get("rating") or 0)), reverse=True)
+            if anchor_lat is not None and anchor_lon is not None:
+                from laya.services.hidden_gems import _haversine_km
+
+                for r in restaurants:
+                    if r.get("latitude") is not None and r.get("longitude") is not None:
+                        r["distance_km"] = round(_haversine_km(float(anchor_lat), float(anchor_lon), float(r["latitude"]), float(r["longitude"])), 1)
+                restaurants.sort(key=lambda item: (item.get("distance_km") is None, float(item.get("distance_km") or 9999)))
+            else:
+                restaurants.sort(key=lambda item: (item.get("rating") is not None, float(item.get("rating") or 0)), reverse=True)
             rated = sorted((r for r in restaurants if r.get("rating") is not None),
                            key=lambda r: float(r.get("rating") or 0), reverse=True)
             if rated:
@@ -1254,7 +1556,9 @@ async def chat_with_guide_service(
             destination=active_dest,
             itinerary=itinerary,
             weather_days=wx_days,
+            budget_breakdown=breakdown,
         )
+        map_waypoints = _extract_map_waypoints(updated_days_guide)
         reply_sections.append(f"✨ **Done!** I just refreshed and saved your day-by-day itinerary above — go check it out, {persona['call_short']}!")
 
     if is_nervous:
@@ -1269,16 +1573,13 @@ async def chat_with_guide_service(
             f"So hyped to plan **{active_dest}** with you — let's discuss it! "
             "Are you in the mood for hidden local gems, chill beaches/parks, epic food spots, or a full budget breakdown?",
         )
-        first_name = user_name.strip().split()[0] if user_name and user_name.strip() else ""
-        short_greeting = f"Hi {first_name}!" if first_name else "Hi!"
-        reply_sections[:] = [
-            (
+        if greeting_text.startswith("how are you"):
+            first_name = user_name.strip().split()[0] if user_name and user_name.strip() else ""
+            short_greeting = f"Hi {first_name}!" if first_name else "Hi!"
+            reply_sections[:] = [
                 f"{short_greeting} I'm doing well, thanks for asking. "
                 f"How can I help with your trip to **{active_dest}**?"
-                if greeting_text.startswith("how are you")
-                else f"{short_greeting} How can I help with your trip to **{active_dest}**?"
-            )
-        ]
+            ]
     elif reply_sections:
         intro = (
             f"{persona['chat_vibe']} " if parsed["categories"] or parsed["cuisine"] else ""
@@ -1300,11 +1601,12 @@ async def chat_with_guide_service(
         "trip": trip,
         "itinerary": itinerary,
         "days_guide": updated_days_guide,
+        "map_waypoints": map_waypoints,
         "suggested_prompts": [
-            f"Best sunset & scenic spots in {active_dest}",
-            f"Top local cafes & street food in {active_dest}",
-            f"How do I get around {active_dest} by local bus or metro?",
-            "Customize my itinerary to skip museums and focus on nature",
+            f"Find beautiful places near my hotel in {active_dest}",
+            "Can you reduce my trip budget by 20%?",
+            "Replace tomorrow's activities with adventure activities",
+            f"Find hidden gems in {active_dest}",
         ],
     }
 
@@ -1370,11 +1672,246 @@ async def load_saved_trip_guide_service(
         "hotels": [selected_hotel] if selected_hotel else [],
         "itinerary": itinerary,
         "days_guide": days_guide,
+        "map_waypoints": _extract_map_waypoints(days_guide),
         "guide_message": guide_message,
         "india_city_guide": india_city_guide,
         "suggested_prompts": [
-            f"Focus on hidden gems & outdoor spots in {dest}",
-            f"Recommend top local food & cafes in {dest}",
-            "What should I pack for this weather?",
+            f"Find beautiful places near my hotel in {dest}",
+            "Can you reduce my trip budget by 20%?",
+            "Replace tomorrow's activities with adventure activities",
+            f"Find hidden gems in {dest}",
         ],
     }
+
+
+async def regenerate_day_service(
+    trip_id: str,
+    day_number: int,
+    *,
+    focus: str | None = None,
+    preferences: list[str] | None = None,
+    notes: str | None = None,
+    user_id: str | None = None,
+    db: Database[Any] | None = None,
+) -> dict[str, Any]:
+    """Regenerate and customize a single day of an existing itinerary while preserving other days."""
+    from laya.db.connection import RecordNotFoundError
+    from laya.services.itinerary import build_trip_itinerary_service
+
+    trip = get_trip(trip_id, user_id=user_id, db=db)
+    if trip is None:
+        raise RecordNotFoundError(f"Trip '{trip_id}' was not found.")
+    itinerary = get_trip_itinerary(trip_id, user_id=user_id, db=db)
+    if itinerary is None:
+        itinerary = await build_trip_itinerary_service(trip_id, user_id=user_id, db=db)
+
+    start_dt = date.fromisoformat(str(trip["start_date"]))
+    end_dt = date.fromisoformat(str(trip["end_date"]))
+    raw_days = max(1, (end_dt - start_dt).days + 1)
+    if day_number < 1 or day_number > raw_days:
+        raise ValueError(f"day_number must be between 1 and {raw_days}.")
+
+    dest = str(trip["destination"])
+    trip_uid = str(trip["user_id"])
+    parsed = _extract_preferences_from_text(f"{focus or ''} {notes or ''}")
+    cats = list(parsed["categories"])
+    for p in (preferences or []):
+        for mapped in _PREFERENCE_TO_OSM_CATEGORIES.get(p.strip().lower(), []):
+            if mapped not in cats:
+                cats.append(mapped)
+
+    existing_items = list(itinerary.get("items") or [])
+    used_other_days = {
+        str(it.get("title") or "").strip().lower()
+        for it in existing_items
+        if int(it.get("day_number") or 0) != day_number
+    }
+
+    places_pool, _ = await _gather_places_for_guide(
+        dest,
+        categories=cats,
+        excluded=parsed["excluded_categories"],
+        limit=18,
+        user_id=trip_uid,
+        db=db,
+    )
+    fresh_places = [p for p in places_pool if str(p.get("name") or "").strip().lower() not in used_other_days]
+    if len(fresh_places) < 2:
+        fresh_places = places_pool
+
+    try:
+        rr = await search_restaurants_service(
+            dest,
+            cuisine=parsed["cuisine"],
+            limit=12,
+            user_id=trip_uid,
+            persist_search=False,
+            db=db,
+        )
+        rest_pool = list(rr.get("restaurants") or [])
+    except Exception:
+        rest_pool = []
+    fresh_rests = [r for r in rest_pool if str(r.get("name") or "").strip().lower() not in used_other_days] or rest_pool
+
+    day_date = (start_dt + timedelta(days=day_number - 1)).isoformat()
+    kept_items = [
+        ItineraryItem(**it)
+        for it in existing_items
+        if not (int(it.get("day_number") or 0) == day_number and it.get("item_type") != "hotel")
+    ]
+    new_day_items: list[ItineraryItem] = []
+    for idx, slot in enumerate(("morning", "afternoon")):
+        if idx < len(fresh_places):
+            pl = fresh_places[idx]
+            tip_suffix = f" ({focus.strip()})" if focus and focus.strip() else ""
+            new_day_items.append(
+                ItineraryItem(
+                    day_number=day_number,
+                    date=day_date,
+                    time_slot=slot,
+                    item_type="place",
+                    title=_clip(pl["name"], 450) or "Local Highlight",
+                    location=_clip(pl.get("address") or dest, 1500),
+                    notes=_clip((pl.get("description") or f"Curated spot{tip_suffix}"), 3500),
+                    details=pl,
+                )
+            )
+    if fresh_rests:
+        rest = fresh_rests[0]
+        new_day_items.append(
+            ItineraryItem(
+                day_number=day_number,
+                date=day_date,
+                time_slot="evening",
+                item_type="restaurant",
+                title=_clip(rest["name"], 450) or "Local Restaurant",
+                location=_clip(rest.get("address") or dest, 1500),
+                notes=_clip(f"Cuisine: {rest['cuisine']}" if rest.get("cuisine") else "Local dining", 1500),
+                details=rest,
+            )
+        )
+
+    combined = sorted(kept_items + new_day_items, key=lambda it: (it.day_number, 0 if it.time_slot == "stay" else 1))
+    saved_itin = save_trip_itinerary(
+        trip_id=trip_id,
+        user_id=trip_uid,
+        destination=dest,
+        start_date=str(trip["start_date"]),
+        end_date=str(trip["end_date"]),
+        selected_hotel=itinerary.get("selected_hotel"),
+        items=combined,
+        weather_summary=list(itinerary.get("weather_summary") or []),
+        db=db,
+    )
+    budget_doc = get_trip_budget_doc(trip_id, db=db) or {}
+    breakdown = _compute_budget_breakdown(
+        float(trip["total_budget"]),
+        raw_days,
+        currency=str(trip.get("currency") or "USD"),
+        destination=dest,
+        preferences=budget_doc.get("preferences") or preferences,
+        preferred_transport=budget_doc.get("preferred_transport"),
+        accommodation_preference=budget_doc.get("accommodation_preference"),
+        travellers=int(trip.get("number_of_travellers") or 1),
+        expenses=budget_doc.get("expenses") or [],
+    )
+    days_guide = _synthesize_days_guide(
+        destination=dest,
+        itinerary=saved_itin,
+        weather_days=list(saved_itin.get("weather_summary") or []),
+        budget_breakdown=breakdown,
+    )
+    return {
+        "trip": trip,
+        "day_number": day_number,
+        "itinerary": saved_itin,
+        "days_guide": days_guide,
+        "budget_breakdown": breakdown,
+        "map_waypoints": _extract_map_waypoints(days_guide),
+    }
+
+
+def get_trip_budget_service(
+    trip_id: str,
+    *,
+    user_id: str | None = None,
+    db: Database[Any] | None = None,
+) -> dict[str, Any]:
+    """Compute or retrieve the live smart budget summary + expense ledger for a trip."""
+    from laya.db.connection import RecordNotFoundError
+
+    trip = get_trip(trip_id, user_id=user_id, db=db)
+    if trip is None:
+        raise RecordNotFoundError(f"Trip '{trip_id}' was not found.")
+    start_dt = date.fromisoformat(str(trip["start_date"]))
+    end_dt = date.fromisoformat(str(trip["end_date"]))
+    raw_days = max(1, (end_dt - start_dt).days + 1)
+    saved = get_trip_budget_doc(trip_id, db=db) or {}
+    return compute_smart_budget_allocation(
+        total_budget=float(trip["total_budget"]),
+        days=raw_days,
+        currency=str(trip.get("currency") or "USD"),
+        destination=str(trip.get("destination") or ""),
+        preferences=saved.get("preferences"),
+        preferred_transport=saved.get("preferred_transport"),
+        accommodation_preference=saved.get("accommodation_preference"),
+        travellers=int(trip.get("number_of_travellers") or 1),
+        expenses=saved.get("expenses") or [],
+    )
+
+
+def add_trip_expense_service(
+    trip_id: str,
+    *,
+    category: str,
+    title: str,
+    amount: float,
+    day_number: int = 1,
+    paid_by: str = "Organizer",
+    notes: str | None = None,
+    user_id: str | None = None,
+    db: Database[Any] | None = None,
+) -> dict[str, Any]:
+    """Append an expense entry to a trip's smart budget and return updated breakdown."""
+    from laya.db.connection import RecordNotFoundError
+
+    trip = get_trip(trip_id, user_id=user_id, db=db)
+    if trip is None:
+        raise RecordNotFoundError(f"Trip '{trip_id}' was not found.")
+    saved = get_trip_budget_doc(trip_id, db=db) or {}
+    expenses = list(saved.get("expenses") or [])
+    entry = make_expense_entry(
+        category=category,
+        title=title,
+        amount=amount,
+        day_number=day_number,
+        paid_by=paid_by,
+        notes=notes,
+    )
+    expenses.append(entry)
+    save_trip_budget_doc(
+        trip_id,
+        str(trip["user_id"]),
+        {**saved, "expenses": expenses, "currency": trip.get("currency", "USD"), "total_budget": trip["total_budget"]},
+        db=db,
+    )
+    return get_trip_budget_service(trip_id, user_id=user_id, db=db)
+
+
+def remove_trip_expense_service(
+    trip_id: str,
+    expense_id: str,
+    *,
+    user_id: str | None = None,
+    db: Database[Any] | None = None,
+) -> dict[str, Any]:
+    """Remove an expense entry from a trip's smart budget and return updated breakdown."""
+    from laya.db.connection import RecordNotFoundError
+
+    trip = get_trip(trip_id, user_id=user_id, db=db)
+    if trip is None:
+        raise RecordNotFoundError(f"Trip '{trip_id}' was not found.")
+    saved = get_trip_budget_doc(trip_id, db=db) or {}
+    expenses = [e for e in (saved.get("expenses") or []) if str(e.get("expense_id")) != expense_id]
+    save_trip_budget_doc(trip_id, str(trip["user_id"]), {**saved, "expenses": expenses}, db=db)
+    return get_trip_budget_service(trip_id, user_id=user_id, db=db)

@@ -689,6 +689,24 @@
     setPage("guide");
     setGuideStep("place");
     loadPreferencesIntoForm();
+
+    window.LayaTravelMap3D?.renderShowcaseGlobe($("editorial-globe-stage"), (placeQuery) => {
+      const placeInput = $("place-blank-input");
+      if (placeInput) {
+        state.selectedGeo = null;
+        placeInput.value = placeQuery;
+        state.placeQuery = placeQuery;
+        autoResizeTextarea(placeInput);
+        $("place-char-count").textContent = `${placeInput.value.length} / 4000 chars`;
+        setPage("guide");
+        setGuideStep("details");
+      }
+    });
+    if (!state._editorialInit) {
+      state._editorialInit = true;
+      window.LayaEditorialMotion?.init();
+    }
+    window.LayaEditorialMotion?.playHeroEntrance();
   }
 
   function loadLocalAtmosphere() {
@@ -697,8 +715,8 @@
     document.body.dataset.timePhase = phase;
     const firstName = getFirstName().trim() || "traveler";
     const greeting = phase === "morning" ? "Good morning" : phase === "afternoon" ? "Good afternoon" : phase === "evening" ? "Good evening" : "Good night";
-    $("voice-home-title").textContent = `${greeting}, ${firstName}`;
-    $("voice-home-subtitle").textContent = "Tell me where you want to go, and I will plan the trip with you.";
+    const noteEl = $("voice-context-note");
+    if (noteEl) noteEl.textContent = `${greeting}, ${firstName} — ready whenever you want to map out your trip.`;
     if (!navigator.geolocation) return;
     navigator.geolocation.getCurrentPosition(async (position) => {
       try {
@@ -708,8 +726,8 @@
         const summary = weather.current_summary || weather.days?.[0]?.weather_summary || "current conditions";
         const mood = /rain|shower|storm/i.test(summary) ? "rainy" : Number(temp) >= 32 ? "hot" : /clear|sun|fair/i.test(summary) ? "sunny" : "mild";
         document.body.dataset.weatherMood = mood;
-        const tempText = temp == null ? "" : `, feels like ${Math.round(temp)} degrees Celsius`;
-        $("voice-home-subtitle").textContent = `${location.origin}: ${summary}${tempText}. I am ready to plan around the local conditions.`;
+        const tempText = temp == null ? "" : ` (${Math.round(temp)}°C)`;
+        if (noteEl) noteEl.textContent = `${greeting}, ${firstName} · Live local weather in ${location.origin}: ${summary}${tempText}`;
         state.currentWeather = weather;
         state.currentLocation = location.origin;
       } catch (_error) {
@@ -804,6 +822,23 @@
       btn.classList.remove("is-popping");
       void btn.offsetWidth;
       btn.classList.add("is-popping");
+    }
+    if (state.user?.user_id) {
+      const card = btn?.closest("article");
+      const title = card?.querySelector("h3")?.textContent?.trim() || favId;
+      const placeQuery = card?.dataset?.place || card?.querySelector("[data-place]")?.dataset?.place || title;
+      const imgUrl = card?.querySelector("img")?.getAttribute("src") || null;
+      if (adding) {
+        API.saveFavorite({
+          dest_key: favId,
+          name: title,
+          place_query: placeQuery,
+          image_url: imgUrl,
+          user_id: state.user.user_id,
+        }).catch(() => {});
+      } else {
+        API.removeFavorite(favId, state.user.user_id).catch(() => {});
+      }
     }
     showToast(adding ? "Saved to your favorite spots ♥" : "Removed from favorites");
   }
@@ -957,11 +992,19 @@
         sec.classList.toggle("is-active", sec.id === `page-${pageName}`);
       });
     });
+    window.dispatchEvent(new Event("scroll"));
 
     if (pageName === "trips") {
       loadTrips();
     } else if (pageName === "history") {
       loadHistory("hotels");
+    } else if (pageName === "dashboard") {
+      loadAndRenderDashboard();
+    } else if (pageName === "intelligence") {
+      const targetLoc = $("intel-location")?.value?.trim() || state.activeGuide?.short_destination || "Sikkim";
+      loadAndRenderIntelligence("standalone-intel-results", targetLoc, {
+        currency: $("intel-currency")?.value || "INR",
+      });
     }
   }
 
@@ -1113,6 +1156,123 @@
     `;
   }
 
+  function renderBudgetOptimizer(breakdown) {
+    const el = $("guide-budget-optimizer");
+    if (!el || !breakdown || !breakdown.categories) {
+      if (el) el.hidden = true;
+      return;
+    }
+    el.hidden = false;
+    const baseCurr = (breakdown.currency || "USD").toUpperCase();
+    const dispCurr = (state.displayCurrency || baseCurr).toUpperCase();
+    const fmt = (amt) => formatMoney(convertCurrency(amt || 0, baseCurr, dispCurr), dispCurr);
+
+    const alertsHtml = (breakdown.alerts || []).length
+      ? `<div class="budget-alerts-stack">${breakdown.alerts.map((a) => `<div class="budget-alert-item ${a.level === "critical" ? "is-critical" : ""}">${escapeHtml(a.message)}</div>`).join("")}</div>`
+      : "";
+
+    const catsHtml = (breakdown.categories || [])
+      .map((c) => {
+        const barPct = Math.min(100, Math.max(0, Number(c.percent_used || 0)));
+        const cls = c.status === "over_budget" ? "is-over" : (c.status === "near_limit" ? "is-near" : "");
+        return `
+        <div class="budget-cat-row">
+          <div class="budget-cat-top">
+            <span>${escapeHtml(c.label)} (${c.share_pct}%)</span>
+            <strong>${escapeHtml(fmt(c.estimated))} est.</strong>
+          </div>
+          <div class="budget-bar-track"><div class="budget-bar-fill ${cls}" style="width: ${barPct}%;"></div></div>
+          <div class="budget-cat-sub">
+            <span>Spent: ${escapeHtml(fmt(c.actual))}</span>
+            <span>Left: ${escapeHtml(fmt(c.remaining))}</span>
+          </div>
+        </div>`;
+      })
+      .join("");
+
+    const expensesHtml = (breakdown.expenses || []).length
+      ? `<div class="budget-expense-list">${breakdown.expenses
+          .map(
+            (e) => `
+          <div class="budget-expense-item">
+            <div><strong>${escapeHtml(e.title)}</strong> · <span class="muted-dark">${escapeHtml(e.category)} · Day ${e.day_number} · Paid by ${escapeHtml(e.paid_by || "Organizer")}</span></div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <strong>${escapeHtml(fmt(e.amount))}</strong>
+              <button class="btn-outline-sm js-del-expense" type="button" data-expense-id="${escapeHtml(e.expense_id)}">✕</button>
+            </div>
+          </div>`
+          )
+          .join("")}</div>`
+      : `<p class="muted-dark" style="font-size:0.83rem;margin:6px 0;">No actual expenses logged yet. Log receipts below to track estimated vs actual spending.</p>`;
+
+    const tipsHtml = (breakdown.optimization_suggestions || [])
+      .map((s) => `<li>${escapeHtml(s)}</li>`)
+      .join("");
+
+    const trip = state.activeGuide?.trip;
+    el.innerHTML = `
+      <div class="budget-opt-head">
+        <div>
+          <span class="section-eyebrow">SMART BUDGET OPTIMIZER · 7 CATEGORIES</span>
+          <h3 style="margin:2px 0;">Estimated vs Actual &amp; Group Split</h3>
+          <p class="budget-opt-disclaimer">${escapeHtml(breakdown.estimate_disclaimer || "Estimated planning targets only, not confirmed live prices.")}</p>
+        </div>
+        <button id="budget-reduce-20-btn" class="btn-outline-sm" type="button">📉 Reduce Budget by 20%</button>
+      </div>
+      ${alertsHtml}
+      <div class="budget-summary-stats">
+        <div class="budget-stat-box"><span>Total Estimated Target</span><strong>${escapeHtml(fmt(breakdown.total_budget))}</strong></div>
+        <div class="budget-stat-box"><span>Actual Logged Spend</span><strong>${escapeHtml(fmt(breakdown.total_actual))}</strong></div>
+        <div class="budget-stat-box"><span>Remaining Headroom</span><strong>${escapeHtml(fmt(breakdown.total_remaining))}</strong></div>
+        <div class="budget-stat-box"><span>Per Traveler (${breakdown.travellers || 1})</span><strong>${escapeHtml(fmt(breakdown.per_person_budget))} est.</strong></div>
+      </div>
+      <div class="budget-cats-grid">${catsHtml}</div>
+      ${
+        trip?.trip_id
+          ? `<form id="budget-expense-form" class="budget-expense-form">
+              <select id="exp-category" aria-label="Expense category">
+                <option value="hotels">Hotels</option>
+                <option value="flights">Flights</option>
+                <option value="food" selected>Food</option>
+                <option value="transportation">Transportation</option>
+                <option value="activities">Activities</option>
+                <option value="shopping">Shopping</option>
+                <option value="emergency">Emergency</option>
+              </select>
+              <input id="exp-title" type="text" placeholder="Expense title (e.g., Local lunch)" required />
+              <input id="exp-amount" type="number" min="1" step="0.01" placeholder="Amount (${escapeHtml(baseCurr)})" required />
+              <input id="exp-day" type="number" min="1" max="${breakdown.days || 14}" value="1" aria-label="Day number" />
+              <input id="exp-payer" type="text" value="${escapeHtml(state.user?.name || "Organizer")}" placeholder="Paid by" />
+              <button class="btn-orange-sm" type="submit">+ Log</button>
+            </form>`
+          : ""
+      }
+      ${expensesHtml}
+      ${tipsHtml ? `<ul class="budget-tips-list">${tipsHtml}</ul>` : ""}
+    `;
+  }
+
+  function renderTransportRecs(recs) {
+    const el = $("guide-transport-recs");
+    if (!el) return;
+    if (!recs || (!recs.origin_airport && !recs.destination_airport && !(recs.local_transit || []).length)) {
+      el.hidden = true;
+      return;
+    }
+    el.hidden = false;
+    const orig = recs.origin_airport;
+    const dest = recs.destination_airport;
+    const transitList = (recs.local_transit || []).slice(0, 3).map((t) => escapeHtml(t)).join(" · ");
+    el.innerHTML = `
+      <span class="section-eyebrow">TRANSPORTATION RECOMMENDATIONS</span>
+      <div class="transport-recs-grid">
+        ${orig ? `<div class="transport-rec-box"><strong>Origin Hub: ${escapeHtml(orig.iata)}</strong><br><span class="muted-dark">${escapeHtml(orig.name)} (${escapeHtml(orig.city)})</span></div>` : ""}
+        ${dest ? `<div class="transport-rec-box"><strong>Destination Hub: ${escapeHtml(dest.iata)}</strong><br><span class="muted-dark">${escapeHtml(dest.name)}</span>${recs.airport_note ? `<br><small class="muted-dark">${escapeHtml(recs.airport_note)}</small>` : ""}</div>` : ""}
+        <div class="transport-rec-box"><strong>Getting Around</strong><br><span class="muted-dark">${transitList || `Preferred mode: ${escapeHtml(recs.preferred_mode || "flexible")}. Use Fare Search tab to check live provider availability.`}</span></div>
+      </div>
+    `;
+  }
+
   function renderDaysGuide(daysGuide, fallbackDest) {
     const container = $("guide-days-container");
     if (!container) return;
@@ -1135,6 +1295,11 @@
             const mapUrl = mapsLink(s.latitude, s.longitude, `${s.title} ${s.address || fallbackDest}`);
             const reviewsUrl = mapsSearchLink(`${s.title} ${s.address || fallbackDest}`);
             const ratingLine = s.rating ? `<p class="card-rating">★ ${Number(s.rating).toFixed(1)}${s.review_count ? ` · ${Number(s.review_count).toLocaleString()} reviews` : ""}</p>` : "";
+            const baseCurr = (s.cost_currency || state.activeGuide?.budget_breakdown?.currency || "USD").toUpperCase();
+            const dispCurr = (state.displayCurrency || baseCurr).toUpperCase();
+            const estBadge = s.estimated_cost
+              ? `<span class="stop-cost-chip">~${escapeHtml(formatMoney(convertCurrency(s.estimated_cost, baseCurr, dispCurr), dispCurr))} est.</span>`
+              : "";
             return `
             <div class="guide-stop-card" style="--stop-idx: ${stopIdx};">
               <div class="guide-stop-slot">
@@ -1143,6 +1308,10 @@
                 <span class="stop-map-pin" title="Mapped stop">${pinSvg}</span>
               </div>
               <div class="guide-stop-body">
+                <div class="stop-schedule-line">
+                  ${s.schedule_window ? `<span>🕒 ${escapeHtml(s.schedule_window)}</span>` : ""}
+                  ${estBadge}
+                </div>
                 <h4>${escapeHtml(s.title)}</h4>
                 ${ratingLine}
                 <p class="guide-tip-text">${escapeHtml(s.guide_tip)}</p>
@@ -1175,6 +1344,14 @@
           <div id="${collapseId}" class="day-stops-collapse">
             <div class="day-stops-inner">
               <div class="day-stops-stack">${stopsHtml}</div>
+              ${
+                state.activeGuide?.trip?.trip_id
+                  ? `<div class="day-regen-bar">
+                      <input class="day-regen-input" type="text" data-day="${day.day_number}" placeholder="Customize Day ${day.day_number} (e.g., waterfalls, cafes, temples)..." />
+                      <button class="btn-outline-sm js-regen-day-btn" type="button" data-day="${day.day_number}">↻ Regenerate Day ${day.day_number}</button>
+                    </div>`
+                  : ""
+              }
             </div>
           </div>
         </div>`;
@@ -1298,6 +1475,419 @@
       .join("");
   }
 
+  async function loadAndRenderHiddenGems(destination, opts = {}) {
+    const panel = $("guide-hidden-gems-panel");
+    if (!panel || !destination) return;
+    panel.hidden = false;
+    const activeCat = opts.category || "all";
+    panel.innerHTML = `<div class="loading-card">Discovering hidden gems, quiet viewpoints &amp; local cafes in ${escapeHtml(destination)}...</div>`;
+    try {
+      const res = await API.getHiddenGems({
+        location: destination,
+        category: activeCat === "all" ? "" : activeCat,
+        lat: opts.lat ?? null,
+        lon: opts.lon ?? null,
+        limit: 8,
+      });
+      state.activeHiddenGems = res.gems || [];
+      renderHiddenGemsCards(destination, res, activeCat);
+      if (state.activeGuide) {
+        window.LayaTravelMap3D?.render(
+          $("guide-3d-map-panel"),
+          state.activeGuide.map_waypoints || [],
+          state.activeHiddenGems,
+          state.activeGuide.short_destination || destination
+        );
+      }
+    } catch (err) {
+      panel.innerHTML = `<div class="empty-card">${escapeHtml(err.message || "Could not load hidden gems right now.")}</div>`;
+    }
+  }
+
+  function renderHiddenGemsCards(destination, payload, activeCat = "all") {
+    const panel = $("guide-hidden-gems-panel");
+    if (!panel) return;
+    const gems = payload?.gems || [];
+    const cats = [{ key: "all", label: "All Hidden Gems" }, ...(payload?.available_categories || [])];
+    panel.hidden = false;
+    const filtersHtml = cats
+      .map(
+        (c) => `<button class="pref-pill ${activeCat === c.key ? "is-active" : ""} js-gem-cat" type="button" data-cat="${escapeHtml(c.key)}" data-dest="${escapeHtml(destination)}">${escapeHtml(c.label)}</button>`
+      )
+      .join("");
+    const cardsHtml = gems.length
+      ? `<div class="gems-grid">${gems
+          .map(
+            (g) => `
+          <article class="gem-card">
+            <img class="gem-card-img" src="${escapeHtml(g.image_url || "/static/assets/dest-munnar.jpg")}" alt="${escapeHtml(g.name)}" loading="lazy" />
+            <div class="gem-card-body">
+              <div class="gem-meta-row">
+                <span>${escapeHtml(g.category_label || g.category)}</span>
+                <span>🕒 ${escapeHtml(g.visit_time || "1–2 hrs")}</span>
+                ${g.distance_km != null ? `<span>📍 ${escapeHtml(g.distance_km)} km</span>` : ""}
+              </div>
+              <h4>${escapeHtml(g.name)}</h4>
+              <p class="muted-dark" style="font-size:0.82rem;margin:0;">${escapeHtml(g.description || "")}</p>
+              <div class="guide-stop-links" style="margin-top:auto;padding-top:6px;">
+                <a class="btn-outline-sm" href="${escapeHtml(g.map_url || "#")}" target="_blank" rel="noopener">Open Map ↗</a>
+              </div>
+            </div>
+          </article>`
+          )
+          .join("")}</div>`
+      : `<div class="empty-card">No hidden gems matched this filter in ${escapeHtml(destination)}. Try "All Hidden Gems".</div>`;
+
+    panel.innerHTML = `
+      <div class="gems-head">
+        <div>
+          <span class="section-eyebrow">AI HIDDEN GEMS FINDER</span>
+          <h3 style="margin:2px 0;">Lesser-Known Spots in ${escapeHtml(destination)}</h3>
+        </div>
+        <button class="btn-outline-sm js-gem-cat" type="button" data-cat="${escapeHtml(activeCat)}" data-dest="${escapeHtml(destination)}">↻ Refresh Gems</button>
+      </div>
+      <div class="gems-filter-row">${filtersHtml}</div>
+      ${cardsHtml}
+    `;
+  }
+
+  async function loadAndRenderIntelligence(containerId, location, opts = {}) {
+    const el = $(containerId);
+    if (!el || !location) return;
+    el.hidden = false;
+    el.innerHTML = `<div class="loading-card">Fetching live weather, AQI, local time, sun times &amp; FX for ${escapeHtml(location)}...</div>`;
+    try {
+      const res = await API.getIntelligence({
+        location,
+        currency: opts.currency || state.displayCurrency || "INR",
+        start_date: opts.start_date || null,
+        end_date: opts.end_date || null,
+        carrier_code: opts.carrier_code || null,
+        flight_number: opts.flight_number || null,
+        flight_date: opts.flight_date || null,
+      });
+      const cards = res.cards || {};
+      const wx = cards.weather || {};
+      const wxNow = wx.data || {};
+      const aqi = cards.air_quality || {};
+      const lt = cards.local_time || {};
+      const sun = cards.sunrise_sunset || {};
+      const fx = cards.currency || {};
+      const fs = cards.flight_status || {};
+      const adv = cards.travel_advisories || {};
+
+      const badge = (ok, okLabel = "LIVE", downLabel = "UNAVAILABLE") =>
+        `<span class="intel-status-badge ${ok ? "is-live" : "is-down"}">${ok ? okLabel : downLabel}</span>`;
+      const fmtTs = (ts) => (ts ? new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "--");
+
+      const baseCurr = (fx.base || "INR").toUpperCase();
+      const usdRate = fx.rates?.USD ?? "--";
+      const eurRate = fx.rates?.EUR ?? "--";
+
+      el.innerHTML = `
+        <div class="gems-head">
+          <div>
+            <span class="section-eyebrow">LIVE TRAVEL INTELLIGENCE · ${escapeHtml(res.resolved_location || location)}</span>
+            <h3 style="margin:2px 0;">Real-Time Operational Dashboard</h3>
+          </div>
+          <small class="muted-dark">Snapshot ${escapeHtml(fmtTs(res.generated_at))}</small>
+        </div>
+        <div class="intel-cards-grid">
+          <div class="intel-card">
+            <div class="intel-card-head"><h4>🌦 Weather</h4>${badge(wx.available)}</div>
+            <div class="intel-metric">${wx.available && wxNow.current_temp_c != null ? `${Number(wxNow.current_temp_c).toFixed(1)}°C` : "Unavailable"}</div>
+            <p class="muted-dark" style="margin:0;font-size:0.82rem;">${wx.available ? `${escapeHtml(wxNow.current_summary || "Forecast")} · Wind ${wxNow.current_wind_kmh ?? "--"} km/h` : escapeHtml(wx.reason || "Live weather unavailable.")}</p>
+            <span class="intel-timestamp">Updated ${escapeHtml(fmtTs(wx.fetched_at))} · Open-Meteo</span>
+          </div>
+          <div class="intel-card">
+            <div class="intel-card-head"><h4>🍃 Air Quality</h4>${badge(aqi.available)}</div>
+            <div class="intel-metric">${aqi.available && aqi.us_aqi != null ? `AQI ${Math.round(aqi.us_aqi)}` : "Unavailable"}</div>
+            <p class="muted-dark" style="margin:0;font-size:0.82rem;">${aqi.available ? `${escapeHtml(aqi.rating)} · PM2.5: ${aqi.pm2_5 ?? "--"} µg/m³` : escapeHtml(aqi.reason || "Live AQI unavailable.")}</p>
+            <span class="intel-timestamp">Updated ${escapeHtml(fmtTs(aqi.fetched_at))} · Open-Meteo AQI</span>
+          </div>
+          <div class="intel-card">
+            <div class="intel-card-head"><h4>🕒 Local Time</h4>${badge(lt.available)}</div>
+            <div class="intel-metric">${lt.available ? escapeHtml((lt.local_time || "").slice(11)) : "Unavailable"}</div>
+            <p class="muted-dark" style="margin:0;font-size:0.82rem;">${lt.available ? `${escapeHtml(lt.timezone)} (UTC${escapeHtml(lt.utc_offset || "")})` : escapeHtml(lt.reason || "Timezone unavailable.")}</p>
+            <span class="intel-timestamp">Updated ${escapeHtml(fmtTs(lt.fetched_at))}</span>
+          </div>
+          <div class="intel-card">
+            <div class="intel-card-head"><h4>🌅 Sunrise &amp; Sunset</h4>${badge(sun.available)}</div>
+            <div class="intel-metric">${sun.available ? `${escapeHtml(sun.sunrise || "--")} / ${escapeHtml(sun.sunset || "--")}` : "Unavailable"}</div>
+            <p class="muted-dark" style="margin:0;font-size:0.82rem;">Date: ${escapeHtml(sun.date || "")}</p>
+            <span class="intel-timestamp">Updated ${escapeHtml(fmtTs(sun.fetched_at))}</span>
+          </div>
+          <div class="intel-card">
+            <div class="intel-card-head"><h4>💱 Exchange Rates (${escapeHtml(baseCurr)})</h4>${badge(fx.available, "LIVE", "FALLBACK")}</div>
+            <div class="intel-metric">1 ${escapeHtml(baseCurr)} ≈ ${usdRate} USD</div>
+            <p class="muted-dark" style="margin:0;font-size:0.82rem;">EUR: ${eurRate} · Source: ${escapeHtml(fx.source || "offline")}</p>
+            <span class="intel-timestamp">Updated ${escapeHtml(fmtTs(fx.fetched_at))}</span>
+          </div>
+          <div class="intel-card">
+            <div class="intel-card-head"><h4>🛫 Flight Status</h4>${badge(fs.available, "LIVE", "UNAVAILABLE")}</div>
+            <div class="intel-metric" style="font-size:1.0rem;">${fs.available ? `${escapeHtml(fs.carrier_code)} ${escapeHtml(fs.flight_number)}` : "Not Retrieved"}</div>
+            <p class="muted-dark" style="margin:0;font-size:0.82rem;">${escapeHtml(fs.reason || (fs.flights?.length ? `${fs.flights.length} schedule match(es) found.` : "Live schedule loaded."))}</p>
+            <span class="intel-timestamp">Checked ${escapeHtml(fmtTs(fs.fetched_at))}</span>
+          </div>
+        </div>
+        <div class="fx-converter-bar" data-fx-base="${escapeHtml(baseCurr)}">
+          <strong>Quick Currency Converter:</strong>
+          <input class="js-fx-amount" type="number" min="1" value="1000" style="width:110px;" aria-label="Amount to convert" />
+          <select class="js-fx-from" aria-label="From currency">
+            ${["INR", "USD", "EUR", "GBP", "JPY", "AED", "AUD", "CAD", "SGD", "THB", "CHF", "KRW"].map((c) => `<option value="${c}" ${c === baseCurr ? "selected" : ""}>${c}</option>`).join("")}
+          </select>
+          <span>→</span>
+          <select class="js-fx-to" aria-label="To currency">
+            ${["USD", "INR", "EUR", "GBP", "JPY", "AED", "AUD", "CAD", "SGD", "THB", "CHF", "KRW"].map((c) => `<option value="${c}" ${c === (baseCurr === "USD" ? "INR" : "USD") ? "selected" : ""}>${c}</option>`).join("")}
+          </select>
+          <strong class="js-fx-result">${escapeHtml(formatMoney(convertCurrency(1000, baseCurr, baseCurr === "USD" ? "INR" : "USD"), baseCurr === "USD" ? "INR" : "USD"))}</strong>
+        </div>
+        ${
+          (adv.notes || []).length
+            ? `<div class="budget-alert-item" style="margin-top:10px;"><strong>Advisories &amp; Alerts:</strong> ${adv.notes.map((n) => escapeHtml(n)).join(" · ")} <small>(${escapeHtml(adv.disclaimer || "")})</small></div>`
+            : `<p class="muted-dark" style="font-size:0.78rem;margin:8px 0 0;">${escapeHtml(adv.disclaimer || "")}</p>`
+        }
+      `;
+    } catch (err) {
+      el.innerHTML = `<div class="empty-card">${escapeHtml(err.message || "Could not load live travel intelligence.")}</div>`;
+    }
+  }
+
+  function renderPackingPanel(packing) {
+    const panel = $("guide-packing-panel");
+    if (!panel || !packing) {
+      if (panel) panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    const items = packing.items || [];
+    const packedCount = items.filter((i) => i.packed).length;
+    const byCat = {};
+    (packing.categories || []).forEach((c) => { byCat[c] = []; });
+    items.forEach((it) => {
+      if (!byCat[it.category]) byCat[it.category] = [];
+      byCat[it.category].push(it);
+    });
+
+    const catsHtml = Object.entries(byCat)
+      .filter(([, rows]) => rows.length > 0)
+      .map(
+        ([cat, rows]) => `
+        <div class="packing-cat-card">
+          <h4>${escapeHtml(cat)} (${rows.filter((r) => r.packed).length}/${rows.length})</h4>
+          ${rows
+            .map(
+              (r) => `
+            <label class="packing-item-row ${r.packed ? "is-packed" : ""}">
+              <input class="js-pack-toggle" type="checkbox" data-item-id="${escapeHtml(r.item_id)}" ${r.packed ? "checked" : ""} />
+              <span><strong>${escapeHtml(r.name)}</strong> (${escapeHtml(r.quantity)})<br><small class="muted-dark">${escapeHtml(r.reason || "")}</small></span>
+            </label>`
+            )
+            .join("")}
+        </div>`
+      )
+      .join("");
+
+    panel.innerHTML = `
+      <div class="gems-head">
+        <div>
+          <span class="section-eyebrow">AI SMART PACKING ASSISTANT · ${escapeHtml(String(packing.season || "").toUpperCase())}</span>
+          <h3 style="margin:2px 0;">Checklist for ${escapeHtml(packing.destination)} (${packedCount}/${items.length} packed)</h3>
+        </div>
+        <span class="trip-status-pill status-active">${packing.duration_days || 1} Days · ${escapeHtml(packing.travel_type || "trip")}</span>
+      </div>
+      <div class="packing-cat-grid">${catsHtml}</div>
+      <form id="packing-add-form" class="packing-add-form">
+        <select id="pack-cat" aria-label="Packing category">
+          ${(packing.categories || []).map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("")}
+        </select>
+        <input id="pack-name" type="text" placeholder="Add custom item (e.g., Polarized sunglasses)" required style="flex:1 1 200px;" />
+        <input id="pack-qty" type="text" value="1" placeholder="Qty" style="width:80px;" />
+        <button class="btn-orange-sm" type="submit">+ Add Item</button>
+      </form>
+    `;
+  }
+
+  async function loadAndRenderPackingList(tripId) {
+    if (!tripId) return;
+    try {
+      const res = await API.getPackingList(tripId, state.user?.user_id);
+      state.activePacking = res.packing;
+      renderPackingPanel(res.packing);
+    } catch (_err) {
+      // Optional panel if trip not loaded yet
+    }
+  }
+
+  async function loadAndRenderDashboard() {
+    const box = $("dashboard-overview-container");
+    if (!box || !state.user) return;
+    box.innerHTML = `<div class="loading-card">Loading your personalized dashboard from MongoDB Atlas...</div>`;
+    try {
+      const res = await API.getDashboard(state.user.user_id);
+      const b = res.budget_overview || {};
+      const upcoming = res.upcoming_trips || [];
+      const previous = res.previous_trips || [];
+      const favs = res.saved_destinations || [];
+      const recs = res.recent_ai_recommendations || {};
+      const wx = res.weather || null;
+      const reminders = res.reminders || [];
+
+      const renderTripMini = (t) => `
+        <div class="trip-card">
+          <div class="trip-card-head">
+            <div>
+              <h4 style="margin:0;">${escapeHtml(t.destination)}</h4>
+              <small class="muted-dark">${escapeHtml(t.start_date)} → ${escapeHtml(t.end_date)} · ${escapeHtml(formatMoney(t.total_budget, t.currency || "INR"))}</small>
+            </div>
+            <button class="btn-orange-sm js-open-trip-guide" type="button" data-trip-id="${escapeHtml(t.trip_id)}">Open →</button>
+          </div>
+        </div>`;
+
+      box.innerHTML = `
+        <div class="panel-card">
+          <span class="section-eyebrow">PERSONAL TRAVEL DASHBOARD</span>
+          <h2>Welcome back, ${escapeHtml(state.user.name || "Traveler")}</h2>
+          <div class="dashboard-kpi-grid" style="margin-top:12px;">
+            <div class="budget-stat-box"><span>Upcoming &amp; Active Trips</span><strong>${upcoming.length}</strong></div>
+            <div class="budget-stat-box"><span>Previous Trips</span><strong>${previous.length}</strong></div>
+            <div class="budget-stat-box"><span>Saved Destinations</span><strong>${favs.length}</strong></div>
+            <div class="budget-stat-box"><span>Planned / Actual Spend</span><strong>${escapeHtml(formatMoney(b.total_planned || 0, b.currency || "INR"))} / ${escapeHtml(formatMoney(b.total_actual || 0, b.currency || "INR"))}</strong></div>
+          </div>
+          ${
+            wx?.current_temp_c != null
+              ? `<p class="muted-dark" style="margin:12px 0 0;">🌦 <strong>Next Trip Weather (${escapeHtml(wx.location)}):</strong> ${Number(wx.current_temp_c).toFixed(1)}°C · ${escapeHtml(wx.current_summary || "")}</p>`
+              : ""
+          }
+          <ul class="budget-tips-list" style="margin-top:10px;">
+            ${reminders.map((r) => `<li>⏰ ${escapeHtml(r)}</li>`).join("")}
+          </ul>
+        </div>
+
+        <div class="dashboard-two-col">
+          <div class="panel-card">
+            <h3>Upcoming Trips</h3>
+            ${upcoming.length ? upcoming.slice(0, 4).map(renderTripMini).join("") : `<div class="empty-card">No upcoming trips yet. Use AI Guide to plan one!</div>`}
+            <h3 style="margin-top:16px;">Previous Trips</h3>
+            ${previous.length ? previous.slice(0, 3).map(renderTripMini).join("") : `<p class="muted-dark" style="font-size:0.84rem;">No completed/past trips recorded yet.</p>`}
+          </div>
+
+          <div class="panel-card">
+            <h3>Saved Destinations &amp; Favourites</h3>
+            ${
+              favs.length
+                ? favs
+                    .map(
+                      (f) => `
+                  <div class="budget-expense-item">
+                    <div><strong>♥ ${escapeHtml(f.name)}</strong></div>
+                    <button class="btn-outline-sm js-plan-from-history" type="button" data-location="${escapeHtml(f.place_query || f.name)}">Plan Here →</button>
+                  </div>`
+                    )
+                    .join("")
+                : `<p class="muted-dark" style="font-size:0.84rem;">Tap ♥ on any destination or hotel card to save it here.</p>`
+            }
+            <h3 style="margin-top:16px;">Recent AI Recommendations</h3>
+            ${
+              (recs.hotels || []).length || (recs.places || []).length
+                ? [...(recs.hotels || []).slice(0, 2), ...(recs.places || []).slice(0, 2)]
+                    .map((r) => `<div class="budget-expense-item"><span>Explored <strong>${escapeHtml(r.location)}</strong></span><button class="btn-outline-sm js-plan-from-history" type="button" data-location="${escapeHtml(r.location)}">Revisit →</button></div>`)
+                    .join("")
+                : `<p class="muted-dark" style="font-size:0.84rem;">Plan a trip to populate recent AI recommendations.</p>`
+            }
+            <h3 style="margin-top:16px;">Join a Friend’s Shared Trip</h3>
+            <form id="dashboard-join-collab-form" class="packing-add-form">
+              <input id="join-invite-code" type="text" placeholder="Invite code (e.g., LAYA-A1B2C3)" required style="flex:1 1 160px;" />
+              <button class="btn-orange-sm" type="submit">Join Group →</button>
+            </form>
+          </div>
+        </div>
+      `;
+    } catch (err) {
+      box.innerHTML = `<div class="empty-card">${escapeHtml(err.message || "Could not load dashboard.")}</div>`;
+    }
+  }
+
+  function renderCollabPanel(collab) {
+    const panel = $("guide-collab-panel");
+    if (!panel || !collab) {
+      if (panel) panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    const members = collab.members || [];
+    const polls = collab.destination_polls || [];
+    const suggestions = collab.activity_suggestions || [];
+    const split = collab.split_summary || {};
+    const updates = collab.updates || [];
+
+    panel.innerHTML = `
+      <div class="gems-head">
+        <div>
+          <span class="section-eyebrow">COLLABORATIVE GROUP TRAVEL</span>
+          <h3 style="margin:2px 0;">Plan Together (${members.length} member${members.length === 1 ? "" : "s"})</h3>
+        </div>
+        <span class="collab-invite-pill">Invite Code: ${escapeHtml(collab.invite_code)}</span>
+      </div>
+      <div class="collab-grid">
+        <div class="collab-box">
+          <h4>🗳 Destination Voting</h4>
+          ${polls
+            .map(
+              (p) => `<div class="budget-expense-item"><span><strong>${escapeHtml(p.name)}</strong> (${(p.votes || []).length} vote${(p.votes || []).length === 1 ? "" : "s"})</span><button class="btn-outline-sm js-collab-vote" type="button" data-dest="${escapeHtml(p.name)}">Vote</button></div>`
+            )
+            .join("")}
+          <form id="collab-vote-form" class="packing-add-form">
+            <input id="collab-vote-input" type="text" placeholder="Propose destination..." required style="flex:1 1 130px;" />
+            <button class="btn-orange-sm" type="submit">+ Propose</button>
+          </form>
+        </div>
+
+        <div class="collab-box">
+          <h4>💡 Activity Suggestions</h4>
+          ${suggestions.length ? suggestions.slice(0, 4).map((s) => `<div class="budget-expense-item"><span>Day ${s.day_number}: <strong>${escapeHtml(s.title)}</strong> <small class="muted-dark">by ${escapeHtml(s.suggested_by)}</small></span></div>`).join("") : `<p class="muted-dark" style="font-size:0.82rem;">No group suggestions yet.</p>`}
+          <form id="collab-suggest-form" class="packing-add-form">
+            <input id="collab-sugg-title" type="text" placeholder="Suggest activity..." required style="flex:1 1 120px;" />
+            <input id="collab-sugg-day" type="number" min="1" value="1" style="width:60px;" aria-label="Day number" />
+            <button class="btn-orange-sm" type="submit">+ Add</button>
+          </form>
+        </div>
+
+        <div class="collab-box">
+          <h4>🤝 Group Expense Split</h4>
+          <p class="muted-dark" style="font-size:0.82rem;margin:0 0 6px;">Total Shared: <strong>${escapeHtml(formatMoney(split.total_group_spend || 0, collab.currency || "INR"))}</strong></p>
+          ${
+            (split.settlements || []).length
+              ? split.settlements.map((tr) => `<div class="budget-expense-item"><span>${escapeHtml(tr.from)} → ${escapeHtml(tr.to)}</span><strong>${escapeHtml(formatMoney(tr.amount, collab.currency || "INR"))}</strong></div>`).join("")
+              : `<p class="muted-dark" style="font-size:0.82rem;">All balanced. Log shared expenses below.</p>`
+          }
+          <form id="collab-expense-form" class="packing-add-form">
+            <input id="collab-exp-title" type="text" placeholder="Expense" required style="flex:1 1 100px;" />
+            <input id="collab-exp-amt" type="number" min="1" step="0.01" placeholder="Amt" required style="width:78px;" />
+            <input id="collab-exp-payer" type="text" value="${escapeHtml(state.user?.name || "Organizer")}" placeholder="Paid by" required style="width:90px;" />
+            <button class="btn-orange-sm" type="submit">Split</button>
+          </form>
+        </div>
+      </div>
+      ${
+        updates.length
+          ? `<p class="muted-dark" style="font-size:0.78rem;margin:10px 0 0;"><strong>Latest Update:</strong> ${escapeHtml(updates[0].actor)} — ${escapeHtml(updates[0].message)}</p>`
+          : ""
+      }
+    `;
+  }
+
+  async function loadAndRenderCollab(tripId) {
+    if (!tripId || !state.user?.user_id) return;
+    try {
+      const res = await API.shareTripCollab(tripId, state.user.user_id);
+      state.activeCollab = res.collab;
+      renderCollabPanel(res.collab);
+    } catch (_err) {
+      // Optional if not signed in
+    }
+  }
+
   function applyGuidePayload(res, resetChat = true) {
     state.activeGuide = res;
     if (res.exchange_rates) {
@@ -1310,6 +1900,19 @@
     if ($("workspace-currency-select")) $("workspace-currency-select").value = tripCurr;
 
     $("guide-dest-heading").textContent = dest;
+    const heroPhoto = $("guide-hero-photo");
+    if (heroPhoto) {
+      const lowerDest = dest.toLowerCase();
+      heroPhoto.src = lowerDest.includes("goa")
+        ? "/static/assets/dest-goa.jpg"
+        : lowerDest.includes("munnar") || lowerDest.includes("kerala") || lowerDest.includes("coorg")
+        ? "/static/assets/dest-munnar.jpg"
+        : lowerDest.includes("jaipur") || lowerDest.includes("udaipur") || lowerDest.includes("mysore")
+        ? "/static/assets/dest-jaipur.jpg"
+        : lowerDest.includes("tokyo") || lowerDest.includes("japan")
+        ? "/static/assets/dest-tokyo.jpg"
+        : "/static/assets/hero-travel.jpg";
+    }
     const withWhom = trip.travelling_with ? ` · ${trip.travelling_with}` : "";
     $("guide-meta-line").textContent = `${trip.start_date || ""} → ${trip.end_date || ""} · ${trip.number_of_travellers || 2} travelers${withWhom} · Total Budget: ${formatMoney(trip.total_budget || 0, tripCurr)}`;
     $("edit-trip-start").value = trip.start_date || "";
@@ -1320,11 +1923,33 @@
     $("edit-trip-currency").value = tripCurr;
 
     renderBudgetStrip(res.budget_breakdown);
+    renderBudgetOptimizer(res.budget_breakdown);
+    renderTransportRecs(res.transport_recommendations);
     renderWeatherStrip(res.weather, res.weather_advice);
     renderCityTips(res.india_city_guide);
     renderDaysGuide(res.days_guide, res.short_destination || dest);
     renderGuideHotels(res.hotels, res.short_destination || dest);
     renderSuggestions(res.suggested_prompts);
+
+    window.LayaTravelMap3D?.render(
+      $("guide-3d-map-panel"),
+      res.map_waypoints || [],
+      state.activeHiddenGems || [],
+      res.short_destination || dest
+    );
+    loadAndRenderHiddenGems(res.short_destination || dest, {
+      lat: res.destination_coords?.latitude ?? res.hotels?.[0]?.latitude ?? null,
+      lon: res.destination_coords?.longitude ?? res.hotels?.[0]?.longitude ?? null,
+    });
+    loadAndRenderIntelligence("guide-intelligence-panel", res.short_destination || dest, {
+      currency: tripCurr,
+      start_date: trip.start_date || null,
+      end_date: trip.end_date || null,
+    });
+    if (trip.trip_id) {
+      loadAndRenderPackingList(trip.trip_id);
+      loadAndRenderCollab(trip.trip_id);
+    }
 
     if (resetChat) {
       state.chatHistory = [];
@@ -1486,13 +2111,29 @@
         renderSuggestions(res.suggested_prompts || res.suggestions);
       }
       if (res.days_guide) {
+        state.activeGuide.days_guide = res.days_guide;
         renderDaysGuide(res.days_guide, res.destination);
+      }
+      if (res.cards?.hidden_gems?.length) {
+        state.activeHiddenGems = res.cards.hidden_gems;
+        renderHiddenGemsCards(res.destination, { gems: res.cards.hidden_gems }, "all");
+      }
+      if (res.map_waypoints || res.cards?.hidden_gems?.length) {
+        if (res.map_waypoints) state.activeGuide.map_waypoints = res.map_waypoints;
+        window.LayaTravelMap3D?.render(
+          $("guide-3d-map-panel"),
+          state.activeGuide.map_waypoints || res.map_waypoints || [],
+          state.activeHiddenGems || [],
+          res.destination
+        );
       }
       if (res.weather && res.weather.days) {
         renderWeatherStrip(res.weather, "");
       }
       if (res.budget_breakdown) {
+        state.activeGuide.budget_breakdown = res.budget_breakdown;
         renderBudgetStrip(res.budget_breakdown);
+        renderBudgetOptimizer(res.budget_breakdown);
       }
       if (res.trip) {
         state.activeGuide.trip = res.trip;
@@ -1515,6 +2156,23 @@
 
   /* ==================== EVENT BINDINGS ==================== */
   function bindEvents() {
+    const focusPlannerInput = () => {
+      startNewTrip();
+      window.setTimeout(() => {
+        $("guide-step-place")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        $("place-blank-input")?.focus();
+      }, 90);
+    };
+    $("hero-plan-cta")?.addEventListener("click", focusPlannerInput);
+    $("nav-plan-cta")?.addEventListener("click", focusPlannerInput);
+    $("hero-explore-cta")?.addEventListener("click", () => {
+      setPage("guide");
+      setGuideStep("place");
+      window.setTimeout(() => {
+        $("dest-showcase")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 60);
+    });
+
     $("main-voice-btn")?.addEventListener("click", () => {
       if (state.voiceSessionActive) stopVoiceSession();
       else startVoiceSession();
@@ -1549,6 +2207,324 @@
     });
     $("plan-companions")?.addEventListener("change", (e) => {
       syncCompanionPills(e.target.value);
+    });
+    $("plan-preferences-pills")?.addEventListener("click", (e) => {
+      const pill = e.target.closest(".pref-pill[data-pref]");
+      if (!pill) return;
+      pill.classList.toggle("is-active");
+    });
+
+    $("guide-hidden-gems-panel")?.addEventListener("click", (e) => {
+      const btn = e.target.closest(".js-gem-cat[data-cat]");
+      if (!btn) return;
+      loadAndRenderHiddenGems(btn.dataset.dest || state.activeGuide?.short_destination || "", {
+        category: btn.dataset.cat,
+      });
+    });
+
+    $("guide-3d-map-panel")?.addEventListener("click", (e) => {
+      const gemBtn = e.target.closest(".js-map3d-gems-btn");
+      if (!gemBtn) return;
+      const dest = state.activeGuide?.short_destination || state.activeGuide?.trip?.destination || "";
+      if (dest) {
+        loadAndRenderHiddenGems(dest, {
+          lat: Number(gemBtn.dataset.lat),
+          lon: Number(gemBtn.dataset.lon),
+        });
+        $("guide-hidden-gems-panel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    });
+
+    $("intel-lookup-form")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const loc = $("intel-location")?.value?.trim();
+      if (!loc) return;
+      const rawFlight = ($("intel-flight-code")?.value || "").trim().toUpperCase();
+      const flightMatch = rawFlight.match(/^([A-Z0-9]{2,3})\s*(\d{1,5})$/);
+      loadAndRenderIntelligence("standalone-intel-results", loc, {
+        currency: $("intel-currency")?.value || "INR",
+        carrier_code: flightMatch ? flightMatch[1] : null,
+        flight_number: flightMatch ? flightMatch[2] : null,
+        flight_date: new Date().toISOString().slice(0, 10),
+      });
+    });
+
+    document.addEventListener("input", (e) => {
+      const fxBar = e.target.closest(".fx-converter-bar");
+      if (fxBar) {
+        const amt = Number(fxBar.querySelector(".js-fx-amount")?.value || 0);
+        const from = fxBar.querySelector(".js-fx-from")?.value || "INR";
+        const to = fxBar.querySelector(".js-fx-to")?.value || "USD";
+        const out = fxBar.querySelector(".js-fx-result");
+        if (out) out.textContent = formatMoney(convertCurrency(amt, from, to), to);
+      }
+    });
+
+    $("guide-packing-panel")?.addEventListener("change", async (e) => {
+      const cb = e.target.closest(".js-pack-toggle[data-item-id]");
+      if (!cb || !state.activeGuide?.trip?.trip_id) return;
+      try {
+        const res = await API.togglePackingItem(
+          state.activeGuide.trip.trip_id,
+          cb.dataset.itemId,
+          cb.checked,
+          state.user?.user_id
+        );
+        state.activePacking = res.packing;
+        renderPackingPanel(res.packing);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("guide-packing-panel")?.addEventListener("submit", async (e) => {
+      if (e.target.id !== "packing-add-form" || !state.activeGuide?.trip?.trip_id) return;
+      e.preventDefault();
+      try {
+        const res = await API.addPackingItem(
+          state.activeGuide.trip.trip_id,
+          {
+            category: $("pack-cat").value,
+            name: $("pack-name").value.trim(),
+            quantity: $("pack-qty").value.trim() || "1",
+          },
+          state.user?.user_id
+        );
+        state.activePacking = res.packing;
+        renderPackingPanel(res.packing);
+        showToast("Packing item added.");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("dashboard-overview-container")?.addEventListener("click", (e) => {
+      const openBtn = e.target.closest(".js-open-trip-guide[data-trip-id]");
+      if (openBtn) {
+        const tid = openBtn.dataset.tripId;
+        API.loadTripGuide(tid, state.user?.user_id).then((res) => applyGuidePayload(res, true)).catch((err) => showToast(err.message, true));
+        return;
+      }
+      const planBtn = e.target.closest(".js-plan-from-history[data-location]");
+      if (planBtn && placeInput) {
+        state.selectedGeo = null;
+        placeInput.value = planBtn.dataset.location || "";
+        state.placeQuery = placeInput.value.trim();
+        setPage("guide");
+        setGuideStep("details");
+      }
+    });
+
+    $("dashboard-overview-container")?.addEventListener("submit", async (e) => {
+      if (e.target.id !== "dashboard-join-collab-form") return;
+      e.preventDefault();
+      const code = $("join-invite-code")?.value?.trim();
+      if (!code) return;
+      try {
+        const res = await API.joinTripCollab({
+          invite_code: code,
+          user_id: state.user?.user_id,
+          user_name: state.user?.name,
+        });
+        showToast(`Joined shared trip for ${res.collab?.destination || "group"}!`);
+        const guideRes = await API.loadTripGuide(res.collab.trip_id, null);
+        applyGuidePayload(guideRes, true);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("guide-collab-panel")?.addEventListener("click", async (e) => {
+      const voteBtn = e.target.closest(".js-collab-vote[data-dest]");
+      if (!voteBtn || !state.activeGuide?.trip?.trip_id) return;
+      try {
+        const res = await API.voteCollabDestination(state.activeGuide.trip.trip_id, {
+          destination_name: voteBtn.dataset.dest,
+          user_id: state.user?.user_id,
+          user_name: state.user?.name,
+        });
+        renderCollabPanel(res.collab);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("guide-collab-panel")?.addEventListener("submit", async (e) => {
+      const tid = state.activeGuide?.trip?.trip_id;
+      if (!tid) return;
+      e.preventDefault();
+      try {
+        if (e.target.id === "collab-vote-form") {
+          const res = await API.voteCollabDestination(tid, {
+            destination_name: $("collab-vote-input").value.trim(),
+            user_id: state.user?.user_id,
+            user_name: state.user?.name,
+          });
+          renderCollabPanel(res.collab);
+        } else if (e.target.id === "collab-suggest-form") {
+          const res = await API.suggestCollabActivity(tid, {
+            title: $("collab-sugg-title").value.trim(),
+            day_number: Number($("collab-sugg-day").value || 1),
+            user_id: state.user?.user_id,
+            user_name: state.user?.name,
+          });
+          renderCollabPanel(res.collab);
+        } else if (e.target.id === "collab-expense-form") {
+          const res = await API.addCollabExpense(tid, {
+            title: $("collab-exp-title").value.trim(),
+            amount: Number($("collab-exp-amt").value),
+            paid_by: $("collab-exp-payer").value.trim(),
+            user_id: state.user?.user_id,
+            user_name: state.user?.name,
+          });
+          renderCollabPanel(res.collab);
+        }
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("photo-discover-form")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const fileInput = $("photo-discover-file");
+      const file = fileInput?.files?.[0];
+      const box = $("photo-discover-results");
+      if (!file || !box) return;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        box.innerHTML = `<div class="loading-card">Analyzing photo cues &amp; checking EXIF GPS metadata...</div>`;
+        try {
+          const res = await API.analyzePhoto({
+            image_base64: String(reader.result || ""),
+            filename: file.name,
+            user_notes: $("photo-discover-notes")?.value?.trim() || null,
+          });
+          const ver = res.verified_identification || {};
+          const scene = res.inferred_scene || {};
+          const suggestions = res.suggested_destinations || [];
+          box.innerHTML = `
+            <div class="fare-status-banner" style="margin-bottom:12px;">
+              <span class="intel-status-badge ${ver.is_verified_location ? "is-live" : "is-down"}">${escapeHtml(ver.confidence_label || "Visual Guess Only")}</span>
+              <p style="margin:6px 0 0;">${escapeHtml(ver.explanation || "")}</p>
+            </div>
+            <p><strong>Visual Theme:</strong> ${escapeHtml(scene.label)} · <strong>Best Period:</strong> ${escapeHtml(scene.recommended_travel_periods || "")}</p>
+            <div class="gems-grid">
+              ${suggestions
+                .map(
+                  (d) => `
+                <article class="gem-card" style="padding:12px;">
+                  <h4>${escapeHtml(d.name)}, ${escapeHtml(d.country)}</h4>
+                  <p class="muted-dark" style="font-size:0.82rem;">${escapeHtml((scene.related_experiences || []).join(" · "))}</p>
+                  <button class="btn-orange-sm js-plan-photo-dest" type="button" data-place="${escapeHtml(d.plan_query)}">✨ Plan Trip Here →</button>
+                </article>`
+                )
+                .join("")}
+            </div>
+          `;
+        } catch (err) {
+          box.innerHTML = `<div class="empty-card">${escapeHtml(err.message)}</div>`;
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+
+    $("photo-discover-results")?.addEventListener("click", (e) => {
+      const btn = e.target.closest(".js-plan-photo-dest[data-place]");
+      if (!btn || !placeInput) return;
+      state.selectedGeo = null;
+      placeInput.value = btn.dataset.place || "";
+      state.placeQuery = placeInput.value.trim();
+      setPage("guide");
+      setGuideStep("details");
+    });
+
+    $("guide-budget-optimizer")?.addEventListener("submit", async (e) => {
+      if (e.target.id !== "budget-expense-form") return;
+      e.preventDefault();
+      const tripId = state.activeGuide?.trip?.trip_id;
+      if (!tripId) return;
+      try {
+        const res = await API.addTripExpense(
+          tripId,
+          {
+            category: $("exp-category").value,
+            title: $("exp-title").value.trim(),
+            amount: Number($("exp-amount").value),
+            day_number: Number($("exp-day").value || 1),
+            paid_by: $("exp-payer").value.trim() || "Organizer",
+          },
+          state.user?.user_id
+        );
+        state.activeGuide.budget_breakdown = res.budget;
+        renderBudgetStrip(res.budget);
+        renderBudgetOptimizer(res.budget);
+        showToast("Expense logged & budget updated.");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("guide-budget-optimizer")?.addEventListener("click", async (e) => {
+      const delBtn = e.target.closest(".js-del-expense[data-expense-id]");
+      if (delBtn) {
+        const tripId = state.activeGuide?.trip?.trip_id;
+        if (!tripId) return;
+        try {
+          const res = await API.deleteTripExpense(tripId, delBtn.dataset.expenseId, state.user?.user_id);
+          state.activeGuide.budget_breakdown = res.budget;
+          renderBudgetStrip(res.budget);
+          renderBudgetOptimizer(res.budget);
+          showToast("Expense removed.");
+        } catch (err) {
+          showToast(err.message, true);
+        }
+        return;
+      }
+      if (e.target.id === "budget-reduce-20-btn") {
+        sendChatMessage("Can you reduce my trip budget by 20%?");
+      }
+    });
+
+    $("guide-days-container")?.addEventListener("click", async (e) => {
+      const regenBtn = e.target.closest(".js-regen-day-btn[data-day]");
+      if (!regenBtn) return;
+      const tripId = state.activeGuide?.trip?.trip_id;
+      if (!tripId) return;
+      const dayNum = Number(regenBtn.dataset.day);
+      const focusInput = document.querySelector(`.day-regen-input[data-day="${dayNum}"]`);
+      const focusVal = focusInput?.value?.trim() || "";
+      regenBtn.disabled = true;
+      regenBtn.textContent = `Regenerating Day ${dayNum}...`;
+      try {
+        const res = await API.regenerateDay(tripId, dayNum, {
+          focus: focusVal || null,
+          user_id: state.user?.user_id || null,
+        });
+        if (res.days_guide) {
+          state.activeGuide.days_guide = res.days_guide;
+          renderDaysGuide(res.days_guide, state.activeGuide.short_destination || "");
+        }
+        if (res.budget_breakdown) {
+          state.activeGuide.budget_breakdown = res.budget_breakdown;
+          renderBudgetStrip(res.budget_breakdown);
+          renderBudgetOptimizer(res.budget_breakdown);
+        }
+        if (res.map_waypoints) {
+          state.activeGuide.map_waypoints = res.map_waypoints;
+          window.LayaTravelMap3D?.render(
+            $("guide-3d-map-panel"),
+            res.map_waypoints,
+            state.activeHiddenGems || [],
+            state.activeGuide.short_destination || ""
+          );
+        }
+        showToast(`Day ${dayNum} regenerated!`);
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        regenBtn.disabled = false;
+        regenBtn.textContent = `↻ Regenerate Day ${dayNum}`;
+      }
     });
     $("app-menu-toggle")?.addEventListener("click", (event) => {
       const menu = $("app-menu");
@@ -1594,6 +2570,92 @@
       }
     });
 
+    const formatFareTime = (iso) => {
+      if (!iso) return "--:--";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return String(iso);
+      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    };
+
+    const formatFareDateShort = (iso) => {
+      if (!iso) return "";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return "";
+      return d.toLocaleDateString([], { month: "short", day: "numeric" });
+    };
+
+    const renderAirportPicker = (containerId, resolved, which) => {
+      const box = $(containerId);
+      if (!box) return;
+      const airports = resolved?.airports || [];
+      if (!airports.length) {
+        box.hidden = true;
+        box.innerHTML = "";
+        return;
+      }
+      const selectedKey = which === "origin" ? "selectedOriginAirport" : "selectedDestAirport";
+      if (!state[selectedKey] || !airports.some((a) => a.iata === state[selectedKey])) {
+        state[selectedKey] = airports[0].iata;
+      }
+      box.hidden = false;
+      box.innerHTML = `
+        <p class="fare-airport-note">${escapeHtml(resolved.note || "Select airport:")}</p>
+        <div class="fare-airport-chips">
+          ${airports
+            .map((a) => {
+              const active = a.iata === state[selectedKey];
+              const sub = a.note || (a.distance_km ? `~${a.distance_km} km away` : a.city);
+              return `<button class="airport-chip ${active ? "is-selected" : ""}" type="button" data-which="${which}" data-iata="${escapeHtml(a.iata)}" title="${escapeHtml(sub)}"><strong>${escapeHtml(a.iata)}</strong> · ${escapeHtml(a.name)}${a.distance_km ? ` (~${a.distance_km} km)` : ""}</button>`;
+            })
+            .join("")}
+        </div>
+      `;
+    };
+
+    const refreshAirportChoices = async (which, query) => {
+      const q = (query || "").trim();
+      const targetId = which === "origin" ? "fare-origin-airports" : "fare-dest-airports";
+      const selectedKey = which === "origin" ? "selectedOriginAirport" : "selectedDestAirport";
+      if (q.length < 2) {
+        state[selectedKey] = null;
+        const box = $(targetId);
+        if (box) { box.hidden = true; box.innerHTML = ""; }
+        return;
+      }
+      try {
+        const res = await API.resolveAirports(q);
+        renderAirportPicker(targetId, res, which);
+      } catch (_err) {
+        // Silent during typing; full error shown on submit
+      }
+    };
+
+    $("fare-origin")?.addEventListener("change", () => {
+      state.selectedOriginAirport = null;
+      refreshAirportChoices("origin", $("fare-origin").value);
+    });
+    $("fare-destination")?.addEventListener("change", () => {
+      state.selectedDestAirport = null;
+      refreshAirportChoices("destination", $("fare-destination").value);
+    });
+
+    const handleAirportChipClick = (e) => {
+      const chip = e.target.closest(".airport-chip[data-iata]");
+      if (!chip) return;
+      const which = chip.dataset.which;
+      const iata = chip.dataset.iata;
+      if (which === "origin") state.selectedOriginAirport = iata;
+      else state.selectedDestAirport = iata;
+      chip.parentElement?.querySelectorAll(".airport-chip").forEach((b) => {
+        b.classList.toggle("is-selected", b === chip);
+      });
+      if ($("fare-origin")?.value.trim() && $("fare-destination")?.value.trim() && $("fare-date")?.value) {
+        $("fare-search-form")?.requestSubmit();
+      }
+    };
+    $("fare-origin-airports")?.addEventListener("click", handleAirportChipClick);
+    $("fare-dest-airports")?.addEventListener("click", handleAirportChipClick);
+
     $("fare-current-location")?.addEventListener("click", () => {
       const help = $("fare-location-help");
       if (!navigator.geolocation) { help.textContent = "Location is unavailable in this browser. Enter your origin manually."; return; }
@@ -1602,40 +2664,193 @@
         try {
           const resolved = await API.resolveFareOrigin(position.coords.latitude, position.coords.longitude);
           $("fare-origin").value = resolved.origin;
+          state.selectedOriginAirport = null;
+          refreshAirportChoices("origin", resolved.origin);
           help.textContent = `Resolved nearby origin: ${resolved.display_name}. Edit it before searching if needed.`;
         } catch (err) { help.textContent = `${err.message} Enter your origin manually.`; }
       }, (err) => {
         help.textContent = err.code === 1 ? "Location permission was denied. Enter your origin manually or allow access and try again." : "Could not obtain your location. Enter your origin manually or try again.";
       }, { enableHighAccuracy: false, timeout: 12000, maximumAge: 0 });
     });
+
     $("fare-search-form")?.addEventListener("submit", async (event) => {
       event.preventDefault();
       const origin = $("fare-origin").value.trim();
+      const destination = $("fare-destination").value.trim();
+      const travelDate = $("fare-date").value;
+      const mode = $("fare-mode").value;
+      const currency = ($("fare-currency")?.value || "INR").toUpperCase();
+
       if (!origin) { $("fare-origin").focus(); return; }
+      if (!destination) { $("fare-destination").focus(); return; }
+      if (!travelDate) { $("fare-date").focus(); return; }
+
       const results = $("fare-results");
       const button = $("fare-search-button");
       button.disabled = true;
-      results.textContent = "Checking configured fare providers…";
+      button.textContent = "SEARCHING FARES...";
+      results.innerHTML = `<div class="loading-card">Resolving nearby airports &amp; querying configured fare providers...</div>`;
       try {
-        const data = await API.searchFares({ origin, destination: $("fare-destination").value.trim(), travel_date: $("fare-date").value, mode: $("fare-mode").value });
+        const data = await API.searchFares({
+          origin,
+          destination,
+          travel_date: travelDate,
+          mode,
+          origin_airport: state.selectedOriginAirport || null,
+          destination_airport: state.selectedDestAirport || null,
+          currency,
+        });
+
+        if (data.resolved_airports?.origin) renderAirportPicker("fare-origin-airports", data.resolved_airports.origin, "origin");
+        if (data.resolved_airports?.destination) renderAirportPicker("fare-dest-airports", data.resolved_airports.destination, "destination");
+
         const cards = (data.results || []).map((fare) => {
           const journey = fare.journey || {};
+          if (fare.mode === "flights") {
+            const origAp = journey.origin_airport || {};
+            const destAp = journey.destination_airport || {};
+            const stopsLabel = Number(journey.stops || 0) === 0
+              ? "Non-stop"
+              : `${journey.stops} stop(s)${journey.stop_airports?.length ? ` via ${journey.stop_airports.join(", ")}` : ""}`;
+            const durationText = journey.duration_label || (journey.duration_minutes ? `${Math.floor(journey.duration_minutes / 60)}h ${journey.duration_minutes % 60}m` : "Duration N/A");
+            const depTime = formatFareTime(journey.departure);
+            const arrTime = formatFareTime(journey.arrival);
+            const depDate = formatFareDateShort(journey.departure);
+            const arrDate = formatFareDateShort(journey.arrival);
+            return `
+            <article class="fare-offer-card">
+              <div class="fare-offer-head">
+                <div class="fare-airline-meta">
+                  <span class="fare-airline-name">${escapeHtml(journey.airline_name || fare.provider)}</span>
+                  ${journey.flight_number ? `<span class="fare-flight-no">${escapeHtml(journey.flight_number)}</span>` : ""}
+                  <span class="trip-status-pill status-active">${escapeHtml(fare.status)}</span>
+                </div>
+                <div class="fare-price-block">
+                  <span class="fare-price-amount">${escapeHtml(formatMoney(fare.fare, fare.currency))}</span>
+                  <small class="muted-dark">${escapeHtml(fare.provider)}</small>
+                </div>
+              </div>
+              <div class="fare-route-grid">
+                <div class="fare-leg">
+                  <strong>${escapeHtml(depTime)} · ${escapeHtml(journey.origin || "")}</strong>
+                  <span>${escapeHtml(origAp.name || journey.origin || "")}${origAp.terminal ? ` · Terminal ${escapeHtml(origAp.terminal)}` : ""}${depDate ? ` · ${escapeHtml(depDate)}` : ""}</span>
+                </div>
+                <div class="fare-duration-mid">
+                  <span>${escapeHtml(durationText)}</span>
+                  <span class="fare-duration-bar" aria-hidden="true"></span>
+                  <span>${escapeHtml(stopsLabel)}</span>
+                </div>
+                <div class="fare-leg is-end">
+                  <strong>${escapeHtml(arrTime)} · ${escapeHtml(journey.destination || "")}</strong>
+                  <span>${escapeHtml(destAp.name || journey.destination || "")}${destAp.terminal ? ` · Terminal ${escapeHtml(destAp.terminal)}` : ""}${arrDate ? ` · ${escapeHtml(arrDate)}` : ""}</span>
+                </div>
+              </div>
+              <div class="fare-offer-foot">
+                <small class="muted-dark">Retrieved ${escapeHtml(formatFareTime(fare.retrieved_at))}</small>
+                ${journey.booking_url ? `<a class="btn-orange-sm" href="${escapeHtml(journey.booking_url)}" target="_blank" rel="noopener">View &amp; Book ↗</a>` : ""}
+              </div>
+            </article>`;
+          }
+          if (fare.mode === "hotels") {
+            const priceLabel = journey.price_available && fare.fare
+              ? formatMoney(fare.fare, fare.currency)
+              : "Check live rates";
+            const amenities = (journey.amenities || []).slice(0, 4).map((a) => `<span class="amenity-chip">${escapeHtml(a)}</span>`).join("");
+            return `
+            <article class="fare-offer-card">
+              <div class="fare-offer-head">
+                <div class="fare-airline-meta">
+                  <span class="fare-airline-name">${escapeHtml(journey.name || "Hotel")}</span>
+                  <span class="fare-flight-no">${escapeHtml((journey.hotel_type || "stay").toUpperCase())}</span>
+                  <span class="trip-status-pill status-active">${escapeHtml(fare.status)}</span>
+                </div>
+                <div class="fare-price-block">
+                  <span class="fare-price-amount">${escapeHtml(priceLabel)}</span>
+                  <small class="muted-dark">${escapeHtml(fare.provider)}</small>
+                </div>
+              </div>
+              <p class="card-address">${escapeHtml(journey.address || destination)}${journey.rating ? ` · ★ ${Number(journey.rating).toFixed(1)}` : ""}</p>
+              ${amenities ? `<div class="chip-row">${amenities}</div>` : ""}
+              <div class="fare-offer-foot">
+                <small class="muted-dark">${journey.price_available ? "Provider-supplied rate" : "Venue verified (no live nightly rate API)"}</small>
+                ${journey.booking_url ? `<a class="btn-orange-sm" href="${escapeHtml(journey.booking_url)}" target="_blank" rel="noopener">View &amp; Book ↗</a>` : ""}
+              </div>
+            </article>`;
+          }
           const title = fare.mode === "trains" ? `${journey.train_name || "Train"} (${journey.train_number || ""})` : `${journey.origin || ""} → ${journey.destination || ""}`;
           const details = fare.mode === "trains"
             ? `${journey.origin || ""} → ${journey.destination || ""} · ${journey.departure || ""}–${journey.arrival || ""} · ${journey.class_code || ""}`
             : `${journey.origin || ""} → ${journey.destination || ""} · ${journey.stops ?? 0} stop(s)`;
           return `<article class="trip-card"><h3>${escapeHtml(title)} · ${escapeHtml(fare.status)}</h3><p><strong>${escapeHtml(fare.currency)} ${Number(fare.fare).toLocaleString()}</strong> · ${escapeHtml(fare.provider)}</p><p>${escapeHtml(details)}</p><small>Retrieved ${escapeHtml(fare.retrieved_at)}</small></article>`;
         }).join("");
-        const notes = Object.entries(data.messages || {}).map(([mode, message]) => `<p><strong>${escapeHtml(mode)}:</strong> ${escapeHtml(message)}</p>`).join("");
+
         const best = data.comparison?.winner;
-        const comparison = best ? `<div class="panel-card"><h3>${data.comparison.status === "compared" ? "Best balanced option" : "Best available option"}: ${escapeHtml(best.mode)}</h3><p><strong>${escapeHtml(best.currency)} ${Number(best.fare).toLocaleString()}</strong> · ${escapeHtml(best.provider)}</p><p>${escapeHtml(data.comparison.explanation)}</p></div>` : `<p>${escapeHtml(data.comparison?.explanation || "No comparison was possible.")}</p>`;
-        results.innerHTML = `<h2>Fare results</h2>${comparison}${cards || "<p>No fares returned by configured providers.</p>"}${notes}<p class="wizard-hint">Train fare data is supplied by RailCore, an independent provider and not an official IRCTC source. Confirm fare details with the official railway service. Laya does not book tickets.</p>`;
+        const statusCode = data.comparison?.status;
+        let statusBanner = "";
+        if (best) {
+          statusBanner = `
+          <div class="panel-card">
+            <h3>${statusCode === "compared" ? "Best balanced option" : "Best available option"}: ${escapeHtml(best.mode)}</h3>
+            <p><strong>${escapeHtml(formatMoney(best.fare, best.currency))}</strong> · ${escapeHtml(best.provider)}</p>
+            <p class="muted-dark">${escapeHtml(data.comparison.explanation)}</p>
+          </div>`;
+        } else if (statusCode === "provider_unconfigured") {
+          const origCode = data.selected_airports?.origin || origin;
+          const destCode = data.selected_airports?.destination || destination;
+          const isCarMode = data.mode === "car_rentals";
+          statusBanner = `
+          <div class="fare-status-banner">
+            <h3>${isCarMode ? "Car Rental Pricing API Not Configured" : "Live Flight Provider Not Configured"}</h3>
+            <p>${escapeHtml(data.comparison?.explanation || "")}</p>
+            <p><strong>Resolved Hub Route:</strong> ${escapeHtml(origCode)} → ${escapeHtml(destCode)} on ${escapeHtml(data.travel_date)}</p>
+            ${
+              isCarMode && data.car_rental_info?.lookup_url
+                ? `<div class="fare-status-actions">
+                    <button id="fare-retry-btn" class="btn-outline-sm" type="button">↻ Retry Search</button>
+                    <a class="btn-orange-sm" href="${escapeHtml(data.car_rental_info.lookup_url)}" target="_blank" rel="noopener">Find Rental Agencies at ${escapeHtml(data.car_rental_info.pickup_hub)} ↗</a>
+                  </div>`
+                : `<p><strong>Recommended Setup:</strong> Add <code>AMADEUS_CLIENT_ID</code> and <code>AMADEUS_CLIENT_SECRET</code> in <code>.env</code> (Amadeus Self-Service API offers a free test tier), or integrate Duffel.</p>
+                  <div class="fare-status-actions">
+                    <button id="fare-retry-btn" class="btn-outline-sm" type="button">↻ Retry Search</button>
+                    ${data.external_flight_lookup_url ? `<a class="btn-orange-sm" href="${escapeHtml(data.external_flight_lookup_url)}" target="_blank" rel="noopener">Check Live Flights on Google Flights ↗</a>` : ""}
+                  </div>`
+            }
+          </div>`;
+        } else {
+          statusBanner = `
+          <div class="fare-status-banner">
+            <h3>No Live Fares Returned</h3>
+            <p>${escapeHtml(data.comparison?.explanation || "No fares were found for this route and date.")}</p>
+            <div class="fare-status-actions">
+              <button id="fare-retry-btn" class="btn-outline-sm" type="button">↻ Retry Search</button>
+              ${data.external_flight_lookup_url ? `<a class="btn-orange-sm" href="${escapeHtml(data.external_flight_lookup_url)}" target="_blank" rel="noopener">Search on Google Flights ↗</a>` : ""}
+            </div>
+          </div>`;
+        }
+
+        const notes = Object.entries(data.messages || {})
+          .map(([m, message]) => `<p class="muted-dark"><strong>${escapeHtml(m.toUpperCase())}:</strong> ${escapeHtml(message)}</p>`)
+          .join("");
+
+        results.innerHTML = `<h2>Fare results</h2>${statusBanner}${cards}${notes}<p class="wizard-hint">Laya shows provider-backed estimates/live fares only and never invents ticket prices or books tickets directly.</p>`;
+        $("fare-retry-btn")?.addEventListener("click", () => $("fare-search-form")?.requestSubmit());
         if (state.voiceSessionActive) speakGuideReply(best ? `The best available option is ${best.mode}, for ${best.currency} ${Number(best.fare).toLocaleString()}. ${data.comparison.explanation || ""}` : data.comparison?.explanation || "I could not find fare offers for that route.");
       } catch (err) {
-        results.textContent = err.message;
+        results.innerHTML = `
+        <div class="fare-status-banner is-error">
+          <h3>Fare Search Error</h3>
+          <p>${escapeHtml(err.message || "Unable to fetch fares right now.")}</p>
+          <div class="fare-status-actions">
+            <button id="fare-retry-btn" class="btn-outline-sm" type="button">↻ Retry Search</button>
+          </div>
+        </div>`;
+        $("fare-retry-btn")?.addEventListener("click", () => $("fare-search-form")?.requestSubmit());
         if (state.voiceSessionActive) speakGuideReply(err.message);
       }
-      finally { button.disabled = false; }
+      finally {
+        button.disabled = false;
+        button.textContent = "SEARCH FARES →";
+      }
     });
     const fareDate = $("fare-date");
     if (fareDate) { fareDate.min = new Date().toISOString().slice(0, 10); fareDate.value = fareDate.min; }
@@ -1895,6 +3110,8 @@
         const convTotal = convertCurrency(trip.total_budget || 0, baseCurr, state.displayCurrency);
         $("guide-meta-line").textContent = `${trip.start_date || ""} to ${trip.end_date || ""} | ${trip.number_of_travellers || 2} travelers${trip.travelling_with ? ` | ${trip.travelling_with}` : ""} | Total Budget: ${formatMoney(convTotal, state.displayCurrency)}`;
         renderBudgetStrip(g.budget_breakdown);
+        renderBudgetOptimizer(g.budget_breakdown);
+        renderDaysGuide(g.days_guide, g.short_destination || trip.destination || "");
         renderGuideHotels(g.hotels, g.short_destination || trip.destination || "");
       }
     });
@@ -1935,6 +3152,7 @@
       startAiGenAnimation();
       try {
         const chosenCurrency = ($("plan-currency")?.value || state.currency || "USD").toUpperCase();
+        const selectedPrefs = Array.from(document.querySelectorAll("#plan-preferences-pills .pref-pill.is-active")).map((p) => p.dataset.pref).filter(Boolean);
         const res = await API.planGuidedTrip({
           place_query: state.placeQuery,
           start_date: start,
@@ -1947,6 +3165,11 @@
           longitude: state.selectedGeo?.longitude ?? null,
           bounding_box: state.selectedGeo?.bounding_box ?? null,
           resolved_label: state.selectedGeo?.display_name ?? null,
+          origin: $("plan-origin")?.value?.trim() || null,
+          preferences: selectedPrefs,
+          preferred_transport: $("plan-transport")?.value || null,
+          accommodation_preference: $("plan-accommodation")?.value || null,
+          experience_type: $("plan-experience")?.value || null,
           user_id: state.user?.user_id || null,
           user_name: state.user?.name || null,
           gender: state.gender,

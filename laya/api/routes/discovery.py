@@ -19,23 +19,57 @@ from laya.services.places import (
 from laya.services.providers.open_travel import suggest_destinations
 from laya.services.recommendations import recommend_hotels_for_user
 from laya.services.weather import get_weather_forecast_service
-from laya.api.schemas import FareSearchRequest
+from laya.api.schemas import FareSearchRequest, PhotoAnalyzeRequest
+from laya.services.airports import resolve_airports_for_place
 from laya.services.fares import nearby_city, search_fares
+from laya.services.hidden_gems import find_hidden_gems_service
+from laya.services.intelligence import (
+    check_flight_status_service,
+    get_travel_intelligence_service,
+)
+from laya.services.photo_discovery import analyze_inspiration_photo
+from laya.services.providers.fares import FlightProviderError
+from laya.services.providers.railcore import RailCoreError
 
 router = APIRouter(prefix="/api", tags=["Discovery"])
+
+
+@router.get("/fares/airports", summary="Resolve city or region to nearby commercial airports")
+async def resolve_fare_airports(q: str = Query(..., min_length=2, max_length=200)) -> dict[str, object]:
+    """Resolve a city, state, or destination into selectable airport options."""
+    return {"status": "ok", **await resolve_airports_for_place(q)}
 
 
 @router.post("/fares/search", summary="Compare available transport fares")
 async def fares_search_endpoint(request: FareSearchRequest) -> dict[str, object]:
     """Return provider-backed fares and explicit availability for selected modes."""
     from datetime import date
+    import httpx
+
     if request.travel_date < date.today():
         raise HTTPException(422, detail="Travel date must be today or a future date.")
     try:
-        return {"status": "ok", **await search_fares(origin=request.origin.strip(),
-            destination=request.destination.strip(), travel_date=request.travel_date, mode=request.mode)}
+        return {
+            "status": "ok",
+            **await search_fares(
+                origin=request.origin.strip(),
+                destination=request.destination.strip(),
+                travel_date=request.travel_date,
+                mode=request.mode,
+                origin_airport=request.origin_airport,
+                destination_airport=request.destination_airport,
+                currency=request.currency,
+            ),
+        }
     except ValueError as exc:
         raise HTTPException(422, detail=str(exc)) from exc
+    except (FlightProviderError, RailCoreError) as exc:
+        raise HTTPException(502, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            502,
+            detail="Live transport fare provider could not be reached. Please retry in a moment.",
+        ) from exc
 
 
 @router.get("/fares/resolve-origin", summary="Resolve clicked browser location to nearby city")
@@ -141,6 +175,76 @@ def search_history_endpoint(
             limit=limit,
         )
     return {"status": "ok", "search_kind": search_kind, "count": len(searches), "searches": searches}
+
+
+@router.get("/discovery/hidden-gems", summary="Discover lesser-known waterfalls, viewpoints, cafes, cultural & quiet destinations")
+async def hidden_gems_endpoint(
+    location: str = Query(..., min_length=2, max_length=200),
+    category: str | None = Query(default=None),
+    lat: float | None = Query(default=None, ge=-90, le=90),
+    lon: float | None = Query(default=None, ge=-180, le=180),
+    limit: int = Query(default=8, ge=1, le=20),
+) -> dict[str, object]:
+    """Return lesser-known attractions with visit duration, distance & coordinates."""
+    return {
+        "status": "ok",
+        **await find_hidden_gems_service(location, category=category, ref_lat=lat, ref_lon=lon, limit=limit),
+    }
+
+
+@router.get("/intelligence", summary="Live travel intelligence: weather, AQI, local time, sun times, FX & advisories")
+async def travel_intelligence_endpoint(
+    location: str = Query(..., min_length=2, max_length=200),
+    currency: str = Query(default="INR", min_length=3, max_length=10),
+    start_date: str | None = Query(default=None),
+    end_date: str | None = Query(default=None),
+    carrier_code: str | None = Query(default=None, max_length=4),
+    flight_number: str | None = Query(default=None, max_length=12),
+    flight_date: str | None = Query(default=None, max_length=16),
+) -> dict[str, object]:
+    """Return live destination intelligence cards with per-source timestamps and availability."""
+    return {
+        "status": "ok",
+        **await get_travel_intelligence_service(
+            location,
+            base_currency=currency,
+            start_date=start_date,
+            end_date=end_date,
+            carrier_code=carrier_code,
+            flight_number=flight_number,
+            flight_date=flight_date,
+        ),
+    }
+
+
+@router.get("/intelligence/flight-status", summary="Check live flight status via configured provider")
+async def flight_status_endpoint(
+    carrier_code: str = Query(..., min_length=2, max_length=3),
+    flight_number: str = Query(..., min_length=1, max_length=10),
+    departure_date: str = Query(..., min_length=8, max_length=16),
+) -> dict[str, object]:
+    """Return live flight status or explicit provider unavailability notice."""
+    return {
+        "status": "ok",
+        **await check_flight_status_service(
+            carrier_code=carrier_code,
+            flight_number=flight_number,
+            departure_date=departure_date,
+        ),
+    }
+
+
+@router.post("/discovery/photo-analyze", summary="Analyze an inspiration photograph to suggest similar destinations")
+def analyze_photo_endpoint(payload: PhotoAnalyzeRequest) -> dict[str, object]:
+    """Inspect uploaded image & suggest matching destinations, separating verified EXIF vs guesses."""
+    return {
+        "status": "ok",
+        **analyze_inspiration_photo(
+            image_base64=payload.image_base64,
+            filename=payload.filename,
+            user_notes=payload.user_notes,
+        ),
+    }
 
 
 @router.get("/weather", summary="Get real weather forecast for a destination")

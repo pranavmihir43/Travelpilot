@@ -164,6 +164,231 @@ def get_user_preferences(
 
     return _serialize_document(doc)
 
+def save_trip_budget_doc(
+    trip_id: str,
+    user_id: str,
+    budget_data: dict[str, Any],
+    *,
+    db: Database[Any] | None = None,
+) -> dict[str, Any]:
+    """Persist or update smart budget allocations and expenses for a trip."""
+    clean_trip_id = _require_non_empty(trip_id, "trip_id")
+    clean_user_id = _require_non_empty(user_id, "user_id")
+    database = db if db is not None else get_database()
+    now = utc_now()
+    payload = {
+        **budget_data,
+        "trip_id": clean_trip_id,
+        "user_id": clean_user_id,
+        "updated_at": now,
+    }
+    try:
+        updated = database["trip_budgets"].find_one_and_update(
+            {"trip_id": clean_trip_id},
+            {"$set": payload, "$setOnInsert": {"created_at": now}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to save trip budget: {_sanitize_error(exc)}") from exc
+    return _serialize_document(updated) or payload
+
+
+def get_trip_budget_doc(
+    trip_id: str,
+    *,
+    db: Database[Any] | None = None,
+) -> dict[str, Any] | None:
+    """Retrieve a saved budget record for `trip_id`."""
+    clean_trip_id = _require_non_empty(trip_id, "trip_id")
+    database = db if db is not None else get_database()
+    try:
+        doc = database["trip_budgets"].find_one({"trip_id": clean_trip_id})
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to retrieve trip budget: {_sanitize_error(exc)}") from exc
+    return _serialize_document(doc)
+
+
+def save_trip_packing_doc(
+    trip_id: str,
+    user_id: str,
+    packing_data: dict[str, Any],
+    *,
+    db: Database[Any] | None = None,
+) -> dict[str, Any]:
+    """Persist or update smart packing list for a trip."""
+    clean_trip_id = _require_non_empty(trip_id, "trip_id")
+    clean_user_id = _require_non_empty(user_id, "user_id")
+    database = db if db is not None else get_database()
+    now = utc_now()
+    payload = {
+        **packing_data,
+        "trip_id": clean_trip_id,
+        "user_id": clean_user_id,
+        "updated_at": now,
+    }
+    try:
+        updated = database["trip_packing"].find_one_and_update(
+            {"trip_id": clean_trip_id},
+            {"$set": payload, "$setOnInsert": {"created_at": now}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to save trip packing list: {_sanitize_error(exc)}") from exc
+    return _serialize_document(updated) or payload
+
+
+def get_trip_packing_doc(
+    trip_id: str,
+    *,
+    db: Database[Any] | None = None,
+) -> dict[str, Any] | None:
+    """Retrieve a saved packing list for `trip_id`."""
+    clean_trip_id = _require_non_empty(trip_id, "trip_id")
+    database = db if db is not None else get_database()
+    try:
+        doc = database["trip_packing"].find_one({"trip_id": clean_trip_id})
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to retrieve packing list: {_sanitize_error(exc)}") from exc
+    return _serialize_document(doc)
+
+
+def save_collab_trip_doc(
+    trip_id: str,
+    collab_data: dict[str, Any],
+    *,
+    db: Database[Any] | None = None,
+) -> dict[str, Any]:
+    """Persist or update collaborative trip workspace state."""
+    clean_trip_id = _require_non_empty(trip_id, "trip_id")
+    database = db if db is not None else get_database()
+    now = utc_now()
+    payload = {**collab_data, "trip_id": clean_trip_id, "updated_at": now}
+    try:
+        updated = database["trip_collaborations"].find_one_and_update(
+            {"trip_id": clean_trip_id},
+            {"$set": payload, "$setOnInsert": {"created_at": now}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to save collaborative trip: {_sanitize_error(exc)}") from exc
+    return _serialize_document(updated) or payload
+
+
+def get_collab_trip_doc(
+    *,
+    trip_id: str | None = None,
+    invite_code: str | None = None,
+    db: Database[Any] | None = None,
+) -> dict[str, Any] | None:
+    """Retrieve collaborative trip workspace by `trip_id` or `invite_code`."""
+    database = db if db is not None else get_database()
+    query: dict[str, Any] = {}
+    if trip_id and trip_id.strip():
+        query["trip_id"] = trip_id.strip()
+    elif invite_code and invite_code.strip():
+        query["invite_code"] = invite_code.strip().upper()
+    else:
+        raise ValueError("trip_id or invite_code is required.")
+    try:
+        doc = database["trip_collaborations"].find_one(query)
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to load collaborative trip: {_sanitize_error(exc)}") from exc
+    return _serialize_document(doc)
+
+
+def save_favorite_destination(
+    user_id: str,
+    *,
+    dest_key: str,
+    name: str,
+    country: str | None = None,
+    category: str | None = None,
+    notes: str | None = None,
+    image_url: str | None = None,
+    place_query: str | None = None,
+    latitude: float | None = None,
+    longitude: float | None = None,
+    db: Database[Any] | None = None,
+) -> dict[str, Any]:
+    """Save or update a destination/favorite for a user in MongoDB."""
+    clean_user = _require_non_empty(user_id, "user_id")
+    clean_key = _require_non_empty(dest_key, "dest_key").lower()
+    saved_id = f"{clean_user}::{clean_key}"
+    database = db if db is not None else get_database()
+    now = utc_now()
+    payload = {
+        "saved_id": saved_id,
+        "user_id": clean_user,
+        "dest_key": clean_key,
+        "name": _require_non_empty(name, "name")[:200],
+        "country": (country or "").strip()[:120] or None,
+        "category": (category or "").strip()[:80] or None,
+        "notes": (notes or "").strip()[:500] or None,
+        "image_url": (image_url or "").strip()[:1000] or None,
+        "place_query": (place_query or name).strip()[:500],
+        "latitude": latitude,
+        "longitude": longitude,
+        "active": True,
+        "updated_at": now,
+    }
+    try:
+        updated = database["saved_destinations"].find_one_and_update(
+            {"saved_id": saved_id},
+            {"$set": payload, "$setOnInsert": {"created_at": now}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to save destination: {_sanitize_error(exc)}") from exc
+    return _serialize_document(updated) or payload
+
+
+def remove_favorite_destination(
+    user_id: str,
+    dest_key: str,
+    *,
+    db: Database[Any] | None = None,
+) -> bool:
+    """Soft-remove a saved destination/favorite for a user."""
+    clean_user = _require_non_empty(user_id, "user_id")
+    clean_key = _require_non_empty(dest_key, "dest_key").lower()
+    saved_id = f"{clean_user}::{clean_key}"
+    database = db if db is not None else get_database()
+    try:
+        updated = database["saved_destinations"].find_one_and_update(
+            {"saved_id": saved_id},
+            {"$set": {"active": False, "updated_at": utc_now()}},
+            upsert=False,
+            return_document=ReturnDocument.AFTER,
+        )
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to remove destination: {_sanitize_error(exc)}") from exc
+    return updated is not None
+
+
+def list_favorite_destinations(
+    user_id: str,
+    *,
+    limit: int = 50,
+    db: Database[Any] | None = None,
+) -> list[dict[str, Any]]:
+    """List active saved destinations for `user_id`."""
+    clean_user = _require_non_empty(user_id, "user_id")
+    database = db if db is not None else get_database()
+    try:
+        cursor = (
+            database["saved_destinations"]
+            .find({"user_id": clean_user, "active": True})
+            .sort("updated_at", DESCENDING)
+            .limit(limit)
+        )
+        return [doc for doc in (_serialize_document(d) for d in cursor) if doc is not None]
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to list saved destinations: {_sanitize_error(exc)}") from exc
+
 
 def save_hotel_search(
     location: str,
@@ -328,6 +553,231 @@ def get_trip(
         ) from exc
 
     return _serialize_document(doc)
+
+def save_trip_budget_doc(
+    trip_id: str,
+    user_id: str,
+    budget_data: dict[str, Any],
+    *,
+    db: Database[Any] | None = None,
+) -> dict[str, Any]:
+    """Persist or update smart budget allocations and expenses for a trip."""
+    clean_trip_id = _require_non_empty(trip_id, "trip_id")
+    clean_user_id = _require_non_empty(user_id, "user_id")
+    database = db if db is not None else get_database()
+    now = utc_now()
+    payload = {
+        **budget_data,
+        "trip_id": clean_trip_id,
+        "user_id": clean_user_id,
+        "updated_at": now,
+    }
+    try:
+        updated = database["trip_budgets"].find_one_and_update(
+            {"trip_id": clean_trip_id},
+            {"$set": payload, "$setOnInsert": {"created_at": now}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to save trip budget: {_sanitize_error(exc)}") from exc
+    return _serialize_document(updated) or payload
+
+
+def get_trip_budget_doc(
+    trip_id: str,
+    *,
+    db: Database[Any] | None = None,
+) -> dict[str, Any] | None:
+    """Retrieve a saved budget record for `trip_id`."""
+    clean_trip_id = _require_non_empty(trip_id, "trip_id")
+    database = db if db is not None else get_database()
+    try:
+        doc = database["trip_budgets"].find_one({"trip_id": clean_trip_id})
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to retrieve trip budget: {_sanitize_error(exc)}") from exc
+    return _serialize_document(doc)
+
+
+def save_trip_packing_doc(
+    trip_id: str,
+    user_id: str,
+    packing_data: dict[str, Any],
+    *,
+    db: Database[Any] | None = None,
+) -> dict[str, Any]:
+    """Persist or update smart packing list for a trip."""
+    clean_trip_id = _require_non_empty(trip_id, "trip_id")
+    clean_user_id = _require_non_empty(user_id, "user_id")
+    database = db if db is not None else get_database()
+    now = utc_now()
+    payload = {
+        **packing_data,
+        "trip_id": clean_trip_id,
+        "user_id": clean_user_id,
+        "updated_at": now,
+    }
+    try:
+        updated = database["trip_packing"].find_one_and_update(
+            {"trip_id": clean_trip_id},
+            {"$set": payload, "$setOnInsert": {"created_at": now}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to save trip packing list: {_sanitize_error(exc)}") from exc
+    return _serialize_document(updated) or payload
+
+
+def get_trip_packing_doc(
+    trip_id: str,
+    *,
+    db: Database[Any] | None = None,
+) -> dict[str, Any] | None:
+    """Retrieve a saved packing list for `trip_id`."""
+    clean_trip_id = _require_non_empty(trip_id, "trip_id")
+    database = db if db is not None else get_database()
+    try:
+        doc = database["trip_packing"].find_one({"trip_id": clean_trip_id})
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to retrieve packing list: {_sanitize_error(exc)}") from exc
+    return _serialize_document(doc)
+
+
+def save_collab_trip_doc(
+    trip_id: str,
+    collab_data: dict[str, Any],
+    *,
+    db: Database[Any] | None = None,
+) -> dict[str, Any]:
+    """Persist or update collaborative trip workspace state."""
+    clean_trip_id = _require_non_empty(trip_id, "trip_id")
+    database = db if db is not None else get_database()
+    now = utc_now()
+    payload = {**collab_data, "trip_id": clean_trip_id, "updated_at": now}
+    try:
+        updated = database["trip_collaborations"].find_one_and_update(
+            {"trip_id": clean_trip_id},
+            {"$set": payload, "$setOnInsert": {"created_at": now}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to save collaborative trip: {_sanitize_error(exc)}") from exc
+    return _serialize_document(updated) or payload
+
+
+def get_collab_trip_doc(
+    *,
+    trip_id: str | None = None,
+    invite_code: str | None = None,
+    db: Database[Any] | None = None,
+) -> dict[str, Any] | None:
+    """Retrieve collaborative trip workspace by `trip_id` or `invite_code`."""
+    database = db if db is not None else get_database()
+    query: dict[str, Any] = {}
+    if trip_id and trip_id.strip():
+        query["trip_id"] = trip_id.strip()
+    elif invite_code and invite_code.strip():
+        query["invite_code"] = invite_code.strip().upper()
+    else:
+        raise ValueError("trip_id or invite_code is required.")
+    try:
+        doc = database["trip_collaborations"].find_one(query)
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to load collaborative trip: {_sanitize_error(exc)}") from exc
+    return _serialize_document(doc)
+
+
+def save_favorite_destination(
+    user_id: str,
+    *,
+    dest_key: str,
+    name: str,
+    country: str | None = None,
+    category: str | None = None,
+    notes: str | None = None,
+    image_url: str | None = None,
+    place_query: str | None = None,
+    latitude: float | None = None,
+    longitude: float | None = None,
+    db: Database[Any] | None = None,
+) -> dict[str, Any]:
+    """Save or update a destination/favorite for a user in MongoDB."""
+    clean_user = _require_non_empty(user_id, "user_id")
+    clean_key = _require_non_empty(dest_key, "dest_key").lower()
+    saved_id = f"{clean_user}::{clean_key}"
+    database = db if db is not None else get_database()
+    now = utc_now()
+    payload = {
+        "saved_id": saved_id,
+        "user_id": clean_user,
+        "dest_key": clean_key,
+        "name": _require_non_empty(name, "name")[:200],
+        "country": (country or "").strip()[:120] or None,
+        "category": (category or "").strip()[:80] or None,
+        "notes": (notes or "").strip()[:500] or None,
+        "image_url": (image_url or "").strip()[:1000] or None,
+        "place_query": (place_query or name).strip()[:500],
+        "latitude": latitude,
+        "longitude": longitude,
+        "active": True,
+        "updated_at": now,
+    }
+    try:
+        updated = database["saved_destinations"].find_one_and_update(
+            {"saved_id": saved_id},
+            {"$set": payload, "$setOnInsert": {"created_at": now}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to save destination: {_sanitize_error(exc)}") from exc
+    return _serialize_document(updated) or payload
+
+
+def remove_favorite_destination(
+    user_id: str,
+    dest_key: str,
+    *,
+    db: Database[Any] | None = None,
+) -> bool:
+    """Soft-remove a saved destination/favorite for a user."""
+    clean_user = _require_non_empty(user_id, "user_id")
+    clean_key = _require_non_empty(dest_key, "dest_key").lower()
+    saved_id = f"{clean_user}::{clean_key}"
+    database = db if db is not None else get_database()
+    try:
+        updated = database["saved_destinations"].find_one_and_update(
+            {"saved_id": saved_id},
+            {"$set": {"active": False, "updated_at": utc_now()}},
+            upsert=False,
+            return_document=ReturnDocument.AFTER,
+        )
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to remove destination: {_sanitize_error(exc)}") from exc
+    return updated is not None
+
+
+def list_favorite_destinations(
+    user_id: str,
+    *,
+    limit: int = 50,
+    db: Database[Any] | None = None,
+) -> list[dict[str, Any]]:
+    """List active saved destinations for `user_id`."""
+    clean_user = _require_non_empty(user_id, "user_id")
+    database = db if db is not None else get_database()
+    try:
+        cursor = (
+            database["saved_destinations"]
+            .find({"user_id": clean_user, "active": True})
+            .sort("updated_at", DESCENDING)
+            .limit(limit)
+        )
+        return [doc for doc in (_serialize_document(d) for d in cursor) if doc is not None]
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to list saved destinations: {_sanitize_error(exc)}") from exc
 
 
 def list_trips(
@@ -596,3 +1046,229 @@ def get_trip_itinerary(
         ) from exc
 
     return _serialize_document(doc)
+
+
+def save_trip_budget_doc(
+    trip_id: str,
+    user_id: str,
+    budget_data: dict[str, Any],
+    *,
+    db: Database[Any] | None = None,
+) -> dict[str, Any]:
+    """Persist or update smart budget allocations and expenses for a trip."""
+    clean_trip_id = _require_non_empty(trip_id, "trip_id")
+    clean_user_id = _require_non_empty(user_id, "user_id")
+    database = db if db is not None else get_database()
+    now = utc_now()
+    payload = {
+        **budget_data,
+        "trip_id": clean_trip_id,
+        "user_id": clean_user_id,
+        "updated_at": now,
+    }
+    try:
+        updated = database["trip_budgets"].find_one_and_update(
+            {"trip_id": clean_trip_id},
+            {"$set": payload, "$setOnInsert": {"created_at": now}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to save trip budget: {_sanitize_error(exc)}") from exc
+    return _serialize_document(updated) or payload
+
+
+def get_trip_budget_doc(
+    trip_id: str,
+    *,
+    db: Database[Any] | None = None,
+) -> dict[str, Any] | None:
+    """Retrieve a saved budget record for `trip_id`."""
+    clean_trip_id = _require_non_empty(trip_id, "trip_id")
+    database = db if db is not None else get_database()
+    try:
+        doc = database["trip_budgets"].find_one({"trip_id": clean_trip_id})
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to retrieve trip budget: {_sanitize_error(exc)}") from exc
+    return _serialize_document(doc)
+
+
+def save_trip_packing_doc(
+    trip_id: str,
+    user_id: str,
+    packing_data: dict[str, Any],
+    *,
+    db: Database[Any] | None = None,
+) -> dict[str, Any]:
+    """Persist or update smart packing list for a trip."""
+    clean_trip_id = _require_non_empty(trip_id, "trip_id")
+    clean_user_id = _require_non_empty(user_id, "user_id")
+    database = db if db is not None else get_database()
+    now = utc_now()
+    payload = {
+        **packing_data,
+        "trip_id": clean_trip_id,
+        "user_id": clean_user_id,
+        "updated_at": now,
+    }
+    try:
+        updated = database["trip_packing"].find_one_and_update(
+            {"trip_id": clean_trip_id},
+            {"$set": payload, "$setOnInsert": {"created_at": now}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to save trip packing list: {_sanitize_error(exc)}") from exc
+    return _serialize_document(updated) or payload
+
+
+def get_trip_packing_doc(
+    trip_id: str,
+    *,
+    db: Database[Any] | None = None,
+) -> dict[str, Any] | None:
+    """Retrieve a saved packing list for `trip_id`."""
+    clean_trip_id = _require_non_empty(trip_id, "trip_id")
+    database = db if db is not None else get_database()
+    try:
+        doc = database["trip_packing"].find_one({"trip_id": clean_trip_id})
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to retrieve packing list: {_sanitize_error(exc)}") from exc
+    return _serialize_document(doc)
+
+
+def save_collab_trip_doc(
+    trip_id: str,
+    collab_data: dict[str, Any],
+    *,
+    db: Database[Any] | None = None,
+) -> dict[str, Any]:
+    """Persist or update collaborative trip workspace state."""
+    clean_trip_id = _require_non_empty(trip_id, "trip_id")
+    database = db if db is not None else get_database()
+    now = utc_now()
+    payload = {**collab_data, "trip_id": clean_trip_id, "updated_at": now}
+    try:
+        updated = database["trip_collaborations"].find_one_and_update(
+            {"trip_id": clean_trip_id},
+            {"$set": payload, "$setOnInsert": {"created_at": now}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to save collaborative trip: {_sanitize_error(exc)}") from exc
+    return _serialize_document(updated) or payload
+
+
+def get_collab_trip_doc(
+    *,
+    trip_id: str | None = None,
+    invite_code: str | None = None,
+    db: Database[Any] | None = None,
+) -> dict[str, Any] | None:
+    """Retrieve collaborative trip workspace by `trip_id` or `invite_code`."""
+    database = db if db is not None else get_database()
+    query: dict[str, Any] = {}
+    if trip_id and trip_id.strip():
+        query["trip_id"] = trip_id.strip()
+    elif invite_code and invite_code.strip():
+        query["invite_code"] = invite_code.strip().upper()
+    else:
+        raise ValueError("trip_id or invite_code is required.")
+    try:
+        doc = database["trip_collaborations"].find_one(query)
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to load collaborative trip: {_sanitize_error(exc)}") from exc
+    return _serialize_document(doc)
+
+
+def save_favorite_destination(
+    user_id: str,
+    *,
+    dest_key: str,
+    name: str,
+    country: str | None = None,
+    category: str | None = None,
+    notes: str | None = None,
+    image_url: str | None = None,
+    place_query: str | None = None,
+    latitude: float | None = None,
+    longitude: float | None = None,
+    db: Database[Any] | None = None,
+) -> dict[str, Any]:
+    """Save or update a destination/favorite for a user in MongoDB."""
+    clean_user = _require_non_empty(user_id, "user_id")
+    clean_key = _require_non_empty(dest_key, "dest_key").lower()
+    saved_id = f"{clean_user}::{clean_key}"
+    database = db if db is not None else get_database()
+    now = utc_now()
+    payload = {
+        "saved_id": saved_id,
+        "user_id": clean_user,
+        "dest_key": clean_key,
+        "name": _require_non_empty(name, "name")[:200],
+        "country": (country or "").strip()[:120] or None,
+        "category": (category or "").strip()[:80] or None,
+        "notes": (notes or "").strip()[:500] or None,
+        "image_url": (image_url or "").strip()[:1000] or None,
+        "place_query": (place_query or name).strip()[:500],
+        "latitude": latitude,
+        "longitude": longitude,
+        "active": True,
+        "updated_at": now,
+    }
+    try:
+        updated = database["saved_destinations"].find_one_and_update(
+            {"saved_id": saved_id},
+            {"$set": payload, "$setOnInsert": {"created_at": now}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to save destination: {_sanitize_error(exc)}") from exc
+    return _serialize_document(updated) or payload
+
+
+def remove_favorite_destination(
+    user_id: str,
+    dest_key: str,
+    *,
+    db: Database[Any] | None = None,
+) -> bool:
+    """Soft-remove a saved destination/favorite for a user."""
+    clean_user = _require_non_empty(user_id, "user_id")
+    clean_key = _require_non_empty(dest_key, "dest_key").lower()
+    saved_id = f"{clean_user}::{clean_key}"
+    database = db if db is not None else get_database()
+    try:
+        updated = database["saved_destinations"].find_one_and_update(
+            {"saved_id": saved_id},
+            {"$set": {"active": False, "updated_at": utc_now()}},
+            upsert=False,
+            return_document=ReturnDocument.AFTER,
+        )
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to remove destination: {_sanitize_error(exc)}") from exc
+    return updated is not None
+
+
+def list_favorite_destinations(
+    user_id: str,
+    *,
+    limit: int = 50,
+    db: Database[Any] | None = None,
+) -> list[dict[str, Any]]:
+    """List active saved destinations for `user_id`."""
+    clean_user = _require_non_empty(user_id, "user_id")
+    database = db if db is not None else get_database()
+    try:
+        cursor = (
+            database["saved_destinations"]
+            .find({"user_id": clean_user, "active": True})
+            .sort("updated_at", DESCENDING)
+            .limit(limit)
+        )
+        return [doc for doc in (_serialize_document(d) for d in cursor) if doc is not None]
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to list saved destinations: {_sanitize_error(exc)}") from exc

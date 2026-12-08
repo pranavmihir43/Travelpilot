@@ -6,8 +6,9 @@
   <title>Laya — Your Personal AI Tourist Guide</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261208-around-world" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261208-editorial-v1" />
+  <link rel="stylesheet" href="/static/styles-editorial.css?v=20261208-editorial-v1" />
 </head>
 <body>
   <!-- Interactive 3D Travel Universe Intro Overlay (accessible via Preview/Replay 3D Worlds) -->
@@ -199,22 +200,27 @@
 
         <nav class="nav-segmented" aria-label="Primary navigation">
           <button class="seg-btn is-active" data-page="guide" type="button" aria-current="page">AI Guide</button>
+          <button class="seg-btn" data-page="dashboard" type="button">Dashboard</button>
           <button class="seg-btn" data-page="fares" type="button">Fare Search</button>
+          <button class="seg-btn" data-page="intelligence" type="button">Live Info</button>
           <button class="seg-btn" data-page="trips" type="button">My Trips</button>
           <button class="seg-btn" data-page="history" type="button">Preferences &amp; History</button>
         </nav>
 
         <div class="nav-right">
           <span id="db-health-pill" class="status-pill is-online">Checking Atlas...</span>
-          <span class="user-pill">Hi, <strong id="user-name-badge">Traveler</strong></span>
-          <button id="replay-intro-btn" class="btn-nav-ghost" type="button" title="Replay 3D Worlds">3D Worlds</button>
+          <span class="user-pill"><strong id="user-name-badge">Traveler</strong></span>
+          <button id="nav-plan-cta" class="btn-nav-primary" type="button">Plan My Trip</button>
+          <button id="replay-intro-btn" class="btn-nav-ghost" type="button" title="3D Atlas">3D Earth</button>
           <button id="signout-btn" class="btn-nav-ghost" type="button">Sign Out</button>
 
           <div class="app-menu-wrap">
             <button id="app-menu-toggle" class="app-menu-toggle" type="button" aria-expanded="false" aria-controls="app-menu">Menu</button>
             <nav id="app-menu" class="app-menu" aria-label="Laya mobile navigation" hidden>
               <button class="seg-btn is-active" data-page="guide" type="button" aria-current="page">AI Guide</button>
+              <button class="seg-btn" data-page="dashboard" type="button">Dashboard</button>
               <button class="seg-btn" data-page="fares" type="button">Fare Search</button>
+              <button class="seg-btn" data-page="intelligence" type="button">Live Info</button>
               <button class="seg-btn" data-page="trips" type="button">My Trips</button>
               <button class="seg-btn" data-page="history" type="button">Preferences &amp; History</button>
             </nav>
@@ -223,40 +229,65 @@
       </div>
     </header>
 
-    <main class="container">
-      <!-- HERO SECTION: Large Travel Background Image + Dark Gradient + Voice Concierge -->
-      <section id="voice-home-panel" class="voice-home-panel travel-hero" aria-label="Travel hero and voice assistant">
-        <img class="hero-bg-img" src="/static/assets/hero-travel.jpg" alt="" aria-hidden="true" fetchpriority="high" decoding="async" />
-        <div class="hero-scrim" aria-hidden="true"></div>
-        <div class="hero-content">
-          <div class="voice-panel-main">
-            <button id="main-voice-btn" class="main-voice-btn" type="button" aria-label="Start voice conversation" aria-pressed="false">
-              <span class="main-voice-glyph" aria-hidden="true"></span>
-              <span class="main-voice-label">Tap to talk</span>
-            </button>
-            <div class="voice-copy-block">
-              <p class="voice-home-eyebrow">PERSONAL AI TRAVEL CONCIERGE</p>
-              <h1 id="voice-home-title">Where would you like to go?</h1>
-              <p id="voice-home-subtitle">Tap the mic to speak with Laya, or plan your next journey below.</p>
-            </div>
-            <div class="voice-controls-cluster">
-              <label class="voice-language-inline main-voice-language" for="voice-language">
-                <span>Language</span>
-                <select id="voice-language" aria-label="Speech recognition language">
-                  <option value="en-IN">English (India)</option>
-                  <option value="hi-IN">Hindi</option>
-                  <option value="en-US">English (US)</option>
-                </select>
-              </label>
-              <button id="voice-manual-toggle" class="voice-manual-toggle" type="button">Voice focus mode</button>
-            </div>
-          </div>
-          <div class="voice-feedback-row">
-            <p id="voice-status" class="voice-status voice-home-status" role="status" aria-live="polite">Your microphone starts only when you tap the button.</p>
-            <div id="voice-transcript" class="voice-transcript" aria-live="polite"></div>
+    <!-- HERO SECTION: Full-Viewport Editorial Cinema Travel Experience -->
+    <section id="voice-home-panel" class="voice-home-panel travel-hero" aria-label="Travel hero and voice concierge">
+      <img class="hero-bg-img" src="/static/assets/hero-travel.jpg" alt="Cinematic high-altitude mountain horizon" aria-hidden="true" fetchpriority="high" decoding="async" />
+      <div class="hero-scrim" aria-hidden="true"></div>
+
+      <div class="hero-top-meta">
+        <div class="hero-coords">
+          <span class="coord-dot" aria-hidden="true"></span>
+          <span>27.33° N · 88.61° E — KANCHENJUNGA TO GOA</span>
+        </div>
+        <span class="hero-edition">LAYA EDITORIAL · NO. 01</span>
+      </div>
+
+      <div class="hero-content">
+        <div class="hero-editorial">
+          <p class="voice-home-eyebrow hero-clip-reveal">PRIVATE AI TRAVEL ATELIER</p>
+          <h1 id="voice-home-title" class="hero-clip-reveal">Your next journey<br><em>starts here.</em></h1>
+          <p id="voice-home-subtitle" class="hero-clip-reveal">Discover extraordinary places. Plan unforgettable journeys with AI.</p>
+          <p id="voice-context-note" class="hero-context-note"></p>
+          <div class="hero-cta-row hero-clip-reveal">
+            <button id="hero-plan-cta" class="btn-hero-primary" data-magnetic type="button">Plan My Trip</button>
+            <button id="hero-explore-cta" class="btn-hero-secondary" type="button">Explore Destinations</button>
           </div>
         </div>
-      </section>
+
+        <div class="hero-bottom-bar">
+          <div class="hero-voice-dock">
+            <div class="voice-panel-main">
+              <button id="main-voice-btn" class="main-voice-btn" type="button" aria-label="Start voice conversation" aria-pressed="false">
+                <span class="main-voice-glyph" aria-hidden="true"></span>
+                <span class="main-voice-label">Voice Concierge</span>
+              </button>
+              <div class="voice-feedback-inline">
+                <p id="voice-status" class="voice-status voice-home-status" role="status" aria-live="polite">Tap to speak with Laya.</p>
+                <div id="voice-transcript" class="voice-transcript" aria-live="polite"></div>
+              </div>
+              <div class="voice-controls-cluster">
+                <label class="voice-language-inline main-voice-language" for="voice-language">
+                  <span>Lang</span>
+                  <select id="voice-language" aria-label="Speech recognition language">
+                    <option value="en-IN">EN (IN)</option>
+                    <option value="hi-IN">HI</option>
+                    <option value="en-US">EN (US)</option>
+                  </select>
+                </label>
+                <button id="voice-manual-toggle" class="voice-manual-toggle" type="button">Voice focus mode</button>
+              </div>
+            </div>
+          </div>
+
+          <a class="hero-scroll-cue" href="#guide-step-place" aria-label="Scroll to explore">
+            <span>Scroll to explore</span>
+            <span class="scroll-line" aria-hidden="true"></span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <main class="container">
 
       <!-- PAGE: FARE SEARCH -->
       <section id="page-fares" class="page-section">
@@ -277,24 +308,36 @@
           <form id="fare-search-form" class="fare-form-grid">
             <div class="field-group">
               <label for="fare-origin">Origin</label>
-              <input id="fare-origin" maxlength="200" placeholder="City or transport origin" required />
+              <input id="fare-origin" maxlength="200" placeholder="e.g., Bengaluru or BLR" required />
+              <div id="fare-origin-airports" class="fare-airport-picker" hidden></div>
             </div>
             <div class="field-group">
               <label for="fare-destination">Destination</label>
-              <input id="fare-destination" maxlength="200" required placeholder="Where are you going?" />
+              <input id="fare-destination" maxlength="200" required placeholder="e.g., Sikkim, Goa, Paris" />
+              <div id="fare-dest-airports" class="fare-airport-picker" hidden></div>
             </div>
             <div class="field-group">
               <label for="fare-date">Travel date</label>
               <input id="fare-date" type="date" required />
             </div>
             <div class="field-group">
-              <label for="fare-mode">Transport</label>
-              <select id="fare-mode">
-                <option value="all">All modes</option>
-                <option value="flights">Flights</option>
-                <option value="buses">Buses</option>
-                <option value="trains">Trains</option>
-              </select>
+              <label for="fare-mode">Transport &amp; Currency</label>
+              <div class="fare-mode-currency-row">
+                <select id="fare-mode" aria-label="Transport mode">
+                  <option value="all">All modes (Flights, Trains, Buses)</option>
+                  <option value="flights">Flights</option>
+                  <option value="trains">Trains</option>
+                  <option value="buses">Buses</option>
+                  <option value="hotels">Hotels &amp; Stays</option>
+                  <option value="car_rentals">Car Rentals</option>
+                </select>
+                <select id="fare-currency" aria-label="Fare currency">
+                  <option value="INR" selected>INR (₹)</option>
+                  <option value="USD">USD ($)</option>
+                  <option value="EUR">EUR (€)</option>
+                  <option value="GBP">GBP (£)</option>
+                </select>
+              </div>
             </div>
             <div class="fare-submit-wrap">
               <button id="fare-search-button" class="btn-search-cta" type="submit">SEARCH FARES →</button>
@@ -360,76 +403,145 @@
             </div>
           </div>
 
-          <!-- Curated Destination Showcase Cards (Hover Zoom + Lift + Slide-up + Gradient + Heart) -->
-          <section id="dest-showcase" class="dest-showcase-section scroll-reveal" aria-label="Curated destinations">
+          <!-- Editorial Asymmetrical Destination Gallery -->
+          <section id="dest-showcase" class="dest-showcase-section editorial-reveal" aria-label="Asymmetrical Editorial Gallery">
             <div class="dest-showcase-head">
               <div>
-                <span class="section-eyebrow">CURATED INSPIRATION</span>
-                <h2>Popular destinations ready to explore</h2>
+                <span class="section-eyebrow">CURATED JOURNAL · CHAPTER I</span>
+                <h2>Extraordinary places, thoughtfully framed.</h2>
               </div>
-              <p class="muted-dark">Hover to preview, save favorites, or click a destination to start planning.</p>
+              <p class="muted-dark">An editorial curation of coastline sanctuaries, tea mist valleys, and living citadels.</p>
             </div>
 
-            <div class="dest-cards-grid">
-              <article class="dest-card" style="--stagger: 0;" data-place="Goa, India — quiet beaches, forts, and coastal seafood">
-                <img class="dest-card-img parallax-img" src="/static/assets/dest-goa.jpg" alt="Sunset over Goa coastline with palm trees" width="800" height="600" loading="lazy" decoding="async" />
+            <div class="dest-cards-grid editorial-asymmetric-grid">
+              <article class="dest-card is-landscape-feature" style="--stagger: 0;" data-place="Goa, India — quiet beaches, forts, and coastal seafood">
+                <img class="dest-card-img parallax-img" src="/static/assets/dest-goa.jpg" alt="Sunset over Goa coastline with palm trees" width="1200" height="800" loading="lazy" decoding="async" />
                 <div class="dest-card-scrim" aria-hidden="true"></div>
                 <button class="heart-fav-btn" type="button" data-fav-id="dest-goa" aria-label="Save Goa to favorites" aria-pressed="false">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
                 </button>
                 <button class="dest-card-trigger" type="button" data-place="Goa, India — quiet beaches, forts, and coastal seafood">
                   <div class="dest-card-meta">
-                    <span class="dest-tag">Breeze Sea</span>
+                    <span class="editorial-num">01 / COAST</span>
                     <h3>Goa, India</h3>
-                    <p class="dest-sub">Golden beaches, Portuguese forts &amp; coastal seafood</p>
+                    <p class="dest-sub">Quiet coves along the Arabian Sea, laterite sea forts, and unhurried coastal dining.</p>
                   </div>
                 </button>
               </article>
 
-              <article class="dest-card" style="--stagger: 1;" data-place="Munnar, Kerala — misty tea hills, waterfalls, and nature trails">
-                <img class="dest-card-img parallax-img" src="/static/assets/dest-munnar.jpg" alt="Misty green tea hills in Munnar, Kerala" width="800" height="600" loading="lazy" decoding="async" />
+              <article class="dest-card is-portrait-tall" style="--stagger: 1;" data-place="Munnar, Kerala — misty tea hills, waterfalls, and nature trails">
+                <img class="dest-card-img parallax-img" src="/static/assets/dest-munnar.jpg" alt="Misty green tea hills in Munnar, Kerala" width="800" height="1060" loading="lazy" decoding="async" />
                 <div class="dest-card-scrim" aria-hidden="true"></div>
                 <button class="heart-fav-btn" type="button" data-fav-id="dest-munnar" aria-label="Save Munnar to favorites" aria-pressed="false">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
                 </button>
                 <button class="dest-card-trigger" type="button" data-place="Munnar, Kerala — misty tea hills, waterfalls, and nature trails">
                   <div class="dest-card-meta">
-                    <span class="dest-tag">Emerald Hills</span>
+                    <span class="editorial-num">02 / HIGHLANDS</span>
                     <h3>Munnar, Kerala</h3>
-                    <p class="dest-sub">Misty tea estates, waterfalls &amp; spice trails</p>
+                    <p class="dest-sub">Emerald tea ridges, silver monsoon waterfalls, and early-morning spice valley walks.</p>
                   </div>
                 </button>
               </article>
 
-              <article class="dest-card" style="--stagger: 2;" data-place="Jaipur, India — royal forts, palaces, and local markets">
-                <img class="dest-card-img parallax-img" src="/static/assets/dest-jaipur.jpg" alt="Amber Fort and Pink City architecture in Jaipur" width="800" height="600" loading="lazy" decoding="async" />
+              <article class="dest-card is-portrait-offset" style="--stagger: 2;" data-place="Jaipur, India — royal forts, palaces, and local markets">
+                <img class="dest-card-img parallax-img" src="/static/assets/dest-jaipur.jpg" alt="Amber Fort and Pink City architecture in Jaipur" width="800" height="1000" loading="lazy" decoding="async" />
                 <div class="dest-card-scrim" aria-hidden="true"></div>
                 <button class="heart-fav-btn" type="button" data-fav-id="dest-jaipur" aria-label="Save Jaipur to favorites" aria-pressed="false">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
                 </button>
                 <button class="dest-card-trigger" type="button" data-place="Jaipur, India — royal forts, palaces, and local markets">
                   <div class="dest-card-meta">
-                    <span class="dest-tag">Royal Heritage</span>
+                    <span class="editorial-num">03 / HERITAGE</span>
                     <h3>Jaipur, India</h3>
-                    <p class="dest-sub">Amber Fort, vibrant bazaars &amp; Rajasthani flavors</p>
+                    <p class="dest-sub">Sunlit sandstone citadels, stepwell symmetries, and artisan courtyard bazaars.</p>
                   </div>
                 </button>
               </article>
 
-              <article class="dest-card" style="--stagger: 3;" data-place="Tokyo, Japan — vibrant districts, temples, and street food">
-                <img class="dest-card-img parallax-img" src="/static/assets/dest-tokyo.jpg" alt="Tokyo skyline and Mount Fuji at twilight" width="800" height="600" loading="lazy" decoding="async" />
+              <article class="dest-card is-landscape-wide" style="--stagger: 3;" data-place="Tokyo, Japan — vibrant districts, temples, and street food">
+                <img class="dest-card-img parallax-img" src="/static/assets/dest-tokyo.jpg" alt="Tokyo skyline and Mount Fuji at twilight" width="1200" height="750" loading="lazy" decoding="async" />
                 <div class="dest-card-scrim" aria-hidden="true"></div>
                 <button class="heart-fav-btn" type="button" data-fav-id="dest-tokyo" aria-label="Save Tokyo to favorites" aria-pressed="false">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
                 </button>
                 <button class="dest-card-trigger" type="button" data-place="Tokyo, Japan — vibrant districts, temples, and street food">
                   <div class="dest-card-meta">
-                    <span class="dest-tag">Metro Life</span>
-                    <h3>Tokyo, Japan</h3>
-                    <p class="dest-sub">Neon neighborhoods, historic shrines &amp; ramen alleys</p>
+                    <span class="editorial-num">04 / METROPOLIS</span>
+                    <h3>Tokyo &amp; Fuji</h3>
+                    <p class="dest-sub">Cedar lantern shrines at dawn mirrored by indigo twilight silhouettes of Mount Fuji.</p>
                   </div>
                 </button>
               </article>
+            </div>
+
+            <!-- Horizontal Filmstrip Gallery -->
+            <div class="editorial-filmstrip-wrap">
+              <div class="filmstrip-header">
+                <span class="section-eyebrow">HORIZONTAL COLLECTION · SCROLL SIDEWAYS</span>
+                <span class="muted-dark">Drag or scroll horizontally to select a journey</span>
+              </div>
+              <div class="editorial-filmstrip-track">
+                <button class="filmstrip-plate dest-card-trigger" type="button" data-place="Sikkim, India — alpine lakes, monasteries, waterfalls, and mountain viewpoints">
+                  <img src="/static/assets/hero-travel.jpg" alt="Himalayan ridges in Sikkim" loading="lazy" />
+                  <span class="filmstrip-cap"><strong>05 · Sikkim</strong> · Kanchenjunga Passes &amp; Monasteries</span>
+                </button>
+                <button class="filmstrip-plate dest-card-trigger" type="button" data-place="Zermatt, Switzerland — snow-covered alpine peaks, scenic mountain railways, and glacier trails">
+                  <img src="/static/assets/dest-munnar.jpg" alt="Alpine highland trails" loading="lazy" />
+                  <span class="filmstrip-cap"><strong>06 · Swiss Alps</strong> · Glacier Railways &amp; Ridges</span>
+                </button>
+                <button class="filmstrip-plate dest-card-trigger" type="button" data-place="Santorini, Greece — whitewashed Oia cliffs, Aegean sunsets, and coastal dining">
+                  <img src="/static/assets/dest-goa.jpg" alt="Golden coastline twilight" loading="lazy" />
+                  <span class="filmstrip-cap"><strong>07 · Santorini</strong> · Caldera Terraces &amp; Dusk</span>
+                </button>
+                <button class="filmstrip-plate dest-card-trigger" type="button" data-place="Udaipur, Rajasthan — lakeside palaces, sunset ghats, and heritage courtyards">
+                  <img src="/static/assets/dest-jaipur.jpg" alt="Sandstone palace courtyards" loading="lazy" />
+                  <span class="filmstrip-cap"><strong>08 · Udaipur</strong> · Lake Pichola Pavilions</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Scroll-Driven Backdrop Crossfade Storytelling Chapter -->
+          <section id="editorial-scroll-story" class="editorial-scroll-story" aria-label="Editorial travel storytelling">
+            <div class="story-sticky-stage">
+              <div class="story-bg-slide is-active" style="background-image: url('/static/assets/dest-goa.jpg');"></div>
+              <div class="story-bg-slide" style="background-image: url('/static/assets/dest-munnar.jpg');"></div>
+              <div class="story-bg-slide" style="background-image: url('/static/assets/dest-jaipur.jpg');"></div>
+              <div class="story-scrim" aria-hidden="true"></div>
+            </div>
+            <div class="story-chapters-col">
+              <article class="story-chapter-item is-active">
+                <span class="editorial-num">CHAPTER I</span>
+                <h3>Designed around atmosphere, never templates.</h3>
+                <p>Every itinerary begins with real geography, local microclimates, and unhurried morning-to-evening pacing.</p>
+              </article>
+              <article class="story-chapter-item">
+                <span class="editorial-num">CHAPTER II</span>
+                <h3>Precision intelligence beneath quiet luxury.</h3>
+                <p>Live weather, air quality, sunrise windows, and honest transport availability guide every decision behind the scenes.</p>
+              </article>
+              <article class="story-chapter-item">
+                <span class="editorial-num">CHAPTER III</span>
+                <h3>Curated down to hidden ridges and dusk tables.</h3>
+                <p>Ask your concierge to trim budgets, swap whole days to adventure, or uncover waterfalls off the beaten road.</p>
+              </article>
+            </div>
+          </section>
+
+          <!-- Interactive 3D Globe Cinema Showcase -->
+          <section id="editorial-globe-stage" class="editorial-globe-stage editorial-reveal" aria-label="Interactive 3D Globe Exploration">
+            <div class="editorial-globe-head">
+              <div>
+                <span class="section-eyebrow">INTERACTIVE 3D CARTOGRAPHY</span>
+                <h2>Trace global routes across the atlas.</h2>
+              </div>
+              <p class="muted-dark">Drag the globe, inspect glowing flight paths, and select any waypoint to begin planning.</p>
+            </div>
+            <div class="editorial-globe-grid">
+              <div id="editorial-globe-destinations" class="editorial-globe-list"></div>
+              <div id="editorial-globe-canvas" class="editorial-globe-canvas"></div>
+              <div id="editorial-globe-preview" class="map3d-selected-card" hidden></div>
             </div>
           </section>
         </div>
@@ -464,6 +576,10 @@
             <form id="step-details-form" class="details-form">
               <div class="two-col-inputs">
                 <div class="field-group">
+                  <label for="plan-origin">Starting Location (optional)</label>
+                  <input id="plan-origin" type="text" maxlength="200" placeholder="e.g., Bengaluru, Mumbai, Delhi" />
+                </div>
+                <div class="field-group">
                   <label for="plan-start-date">Travel Dates (From → To)</label>
                   <div class="date-pair">
                     <input id="plan-start-date" type="date" required />
@@ -471,7 +587,9 @@
                     <input id="plan-end-date" type="date" required />
                   </div>
                 </div>
+              </div>
 
+              <div class="two-col-inputs">
                 <div class="field-group">
                   <label for="plan-budget">Total Trip Budget &amp; Currency</label>
                   <div class="budget-currency-row">
@@ -492,6 +610,52 @@
                     <input id="plan-budget" type="number" min="50" step="25" value="1200" placeholder="e.g., 1200" required />
                   </div>
                   <div id="live-fx-preview" class="fx-preview-line">Fetching live conversion rates...</div>
+                </div>
+
+                <div class="field-group planner-subselects">
+                  <label>Trip Style &amp; Logistics</label>
+                  <div class="three-mini-selects">
+                    <select id="plan-transport" aria-label="Preferred transportation">
+                      <option value="">Transport: Flexible</option>
+                      <option value="flights">Flights</option>
+                      <option value="trains">Trains</option>
+                      <option value="buses">Buses</option>
+                      <option value="car_rental">Car / Road Trip</option>
+                    </select>
+                    <select id="plan-accommodation" aria-label="Accommodation preference">
+                      <option value="any">Stay: Any</option>
+                      <option value="boutique">Boutique</option>
+                      <option value="resort">Resort</option>
+                      <option value="luxury">Luxury</option>
+                      <option value="budget">Budget</option>
+                      <option value="hostel">Hostel</option>
+                      <option value="apartment">Apartment</option>
+                    </select>
+                    <select id="plan-experience" aria-label="Experience type">
+                      <option value="balanced">Pace: Balanced</option>
+                      <option value="relaxed">Relaxed</option>
+                      <option value="packed">Action-Packed</option>
+                      <option value="cultural">Cultural Immersion</option>
+                      <option value="adventure">Adventure</option>
+                      <option value="romantic">Romantic</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div class="companion-picker-block">
+                <span class="companion-label">Travel Preferences (select all that inspire you)</span>
+                <div id="plan-preferences-pills" class="pref-pills-grid" role="group" aria-label="Travel preferences">
+                  <button class="pref-pill" type="button" data-pref="Adventure">Adventure</button>
+                  <button class="pref-pill" type="button" data-pref="Nature">Nature</button>
+                  <button class="pref-pill" type="button" data-pref="Beaches">Beaches</button>
+                  <button class="pref-pill" type="button" data-pref="Mountains">Mountains</button>
+                  <button class="pref-pill" type="button" data-pref="Historical places">Historical places</button>
+                  <button class="pref-pill" type="button" data-pref="Luxury">Luxury</button>
+                  <button class="pref-pill" type="button" data-pref="Shopping">Shopping</button>
+                  <button class="pref-pill" type="button" data-pref="Food exploration">Food exploration</button>
+                  <button class="pref-pill" type="button" data-pref="Photography">Photography</button>
+                  <button class="pref-pill" type="button" data-pref="Religious tourism">Religious tourism</button>
                 </div>
               </div>
 
@@ -537,9 +701,11 @@
 
         <!-- STEP 3: ACTIVE AI TOURIST GUIDE WORKSPACE -->
         <div id="guide-workspace" class="wizard-stage">
-          <div class="guide-summary-bar">
+          <div class="guide-summary-bar guide-photo-hero">
+            <img id="guide-hero-photo" class="guide-hero-photo" src="/static/assets/hero-travel.jpg" alt="Destination showcase" decoding="async" />
+            <div class="guide-hero-scrim" aria-hidden="true"></div>
             <div class="guide-summary-left">
-              <span class="hero-kicker">YOUR PERSONAL AI TOURIST GUIDE</span>
+              <span class="hero-kicker">CURATED ITINERARY</span>
               <h2 id="guide-dest-heading">Goa, India</h2>
               <p id="guide-meta-line">Dates · Budget Breakdown</p>
             </div>
@@ -593,7 +759,14 @@
           </details>
 
           <div id="guide-budget-strip" class="budget-pill-strip"></div>
+          <section id="guide-budget-optimizer" class="panel-card budget-optimizer-panel" aria-live="polite" hidden></section>
+          <section id="guide-transport-recs" class="panel-card transport-recs-card" hidden></section>
           <div id="guide-weather-strip" class="weather-strip"></div>
+          <section id="guide-3d-map-panel" class="panel-card travel-map-panel" hidden></section>
+          <section id="guide-hidden-gems-panel" class="panel-card hidden-gems-panel" hidden></section>
+          <section id="guide-intelligence-panel" class="panel-card intelligence-panel" hidden></section>
+          <section id="guide-packing-panel" class="panel-card packing-panel" hidden></section>
+          <section id="guide-collab-panel" class="panel-card collab-panel" hidden></section>
           <section id="guide-city-tips" class="panel-card city-tips-card" aria-live="polite"></section>
 
           <div class="guide-split-layout">
@@ -648,6 +821,62 @@
               </div>
             </aside>
           </div>
+        </div>
+      </section>
+
+      <!-- PAGE: PERSONALIZED TRAVEL DASHBOARD & PHOTO DISCOVERY -->
+      <section id="page-dashboard" class="page-section">
+        <div id="dashboard-overview-container" class="dashboard-stack">
+          <div class="loading-card">Loading your personalized travel dashboard...</div>
+        </div>
+
+        <div class="panel-card" style="margin-top:18px;">
+          <span class="section-eyebrow">AI PHOTO DESTINATION DISCOVERY</span>
+          <h2>Discover Destinations From an Inspiration Photo</h2>
+          <p class="muted-dark">Upload any travel photo (JPEG, PNG, or WEBP). Laya clearly distinguishes visual-style guesses from verified GPS location data.</p>
+          <form id="photo-discover-form" class="packing-add-form" style="margin-top:12px;">
+            <input id="photo-discover-file" type="file" accept="image/jpeg,image/png,image/webp" required />
+            <input id="photo-discover-notes" type="text" placeholder="Optional visual cue (e.g., snow mountains, old fort, turquoise beach)" style="flex:1 1 240px;" />
+            <button id="photo-discover-btn" class="btn-orange-sm" type="submit">✨ Analyze Photo →</button>
+          </form>
+          <div id="photo-discover-results" style="margin-top:14px;" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <!-- PAGE: LIVE TRAVEL INTELLIGENCE DASHBOARD -->
+      <section id="page-intelligence" class="page-section">
+        <div class="panel-card">
+          <div class="section-head-row">
+            <div>
+              <span class="section-eyebrow">LIVE TRAVEL INTELLIGENCE</span>
+              <h2>Weather, Air Quality, Time, Currency &amp; Flight Status</h2>
+              <p class="muted-dark">Real-time operational feeds with timestamps and explicit provider availability.</p>
+            </div>
+          </div>
+          <form id="intel-lookup-form" class="fare-form-grid" style="margin-bottom:16px;">
+            <div class="field-group">
+              <label for="intel-location">Destination</label>
+              <input id="intel-location" type="text" placeholder="e.g., Sikkim, Goa, Tokyo" value="Sikkim" required />
+            </div>
+            <div class="field-group">
+              <label for="intel-currency">Base Currency</label>
+              <select id="intel-currency">
+                <option value="INR" selected>INR (₹)</option>
+                <option value="USD">USD ($)</option>
+                <option value="EUR">EUR (€)</option>
+                <option value="GBP">GBP (£)</option>
+                <option value="JPY">JPY (¥)</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="intel-flight-code">Flight Status (optional)</label>
+              <input id="intel-flight-code" type="text" placeholder="e.g., 6E 512" />
+            </div>
+            <div class="fare-submit-wrap">
+              <button class="btn-search-cta" type="submit">CHECK LIVE INFO →</button>
+            </div>
+          </form>
+          <div id="standalone-intel-results" aria-live="polite"></div>
         </div>
       </section>
 
@@ -753,7 +982,9 @@
   <script src="/static/vendor/three.min.js"></script>
   <script src="/static/vendor/gsap.min.js"></script>
   <script src="/static/js/intro3d.js?v=20261208-around-world"></script>
-  <script src="/static/js/api.js?v=20261208-around-world"></script>
-  <script src="/static/js/app.js?v=20261208-around-world"></script>
+  <script src="/static/js/travelMap3d.js?v=20261208-editorial-v1"></script>
+  <script src="/static/js/editorialMotion.js?v=20261208-editorial-v1"></script>
+  <script src="/static/js/api.js?v=20261208-editorial-v1"></script>
+  <script src="/static/js/app.js?v=20261208-editorial-v1"></script>
 </body>
 </html>

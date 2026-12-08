@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from typing import Any, Literal
-from datetime import date
+from datetime import date, datetime
+import re
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class BuildItineraryRequest(BaseModel):
@@ -64,6 +65,11 @@ class AgentPlanRequest(BaseModel):
     longitude: float | None = None
     bounding_box: list[float] | None = None
     resolved_label: str | None = Field(default=None, max_length=500)
+    origin: str | None = Field(default=None, max_length=200)
+    preferences: list[str] = Field(default_factory=list, max_length=12)
+    preferred_transport: str | None = Field(default=None, max_length=40)
+    accommodation_preference: str | None = Field(default=None, max_length=40)
+    experience_type: str | None = Field(default=None, max_length=40)
     user_id: str | None = Field(default=None, max_length=128)
     user_name: str | None = Field(default=None, max_length=150)
     gender: str | None = Field(default=None, max_length=32)
@@ -81,6 +87,8 @@ class AgentChatRequest(BaseModel):
     end_date: str | None = Field(default=None, max_length=32)
     total_budget: float | None = Field(default=None, gt=0.0, le=100_000_000.0)
     currency: str | None = Field(default=None, min_length=3, max_length=10)
+    latitude: float | None = None
+    longitude: float | None = None
     user_id: str | None = Field(default=None, max_length=128)
     user_name: str | None = Field(default=None, max_length=150)
     gender: str | None = Field(default=None, max_length=32)
@@ -118,4 +126,132 @@ class FareSearchRequest(BaseModel):
     origin: str = Field(..., min_length=2, max_length=200)
     destination: str = Field(..., min_length=2, max_length=200)
     travel_date: date
-    mode: Literal["flights", "buses", "trains", "all"] = "all"
+    mode: Literal["flights", "buses", "trains", "hotels", "car_rentals", "all"] = "all"
+    origin_airport: str | None = Field(default=None, min_length=3, max_length=3)
+    destination_airport: str | None = Field(default=None, min_length=3, max_length=3)
+    currency: str = Field(default="INR", min_length=3, max_length=10)
+
+    @field_validator("travel_date", mode="before")
+    @classmethod
+    def parse_flexible_date(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            text = value.strip()
+            if re.fullmatch(r"\d{2}-\d{2}-\d{4}", text):
+                return datetime.strptime(text, "%d-%m-%Y").date()
+        return value
+
+
+class RegenerateDayRequest(BaseModel):
+    """Parameters to regenerate and customize a single itinerary day."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    focus: str | None = Field(default=None, max_length=300)
+    preferences: list[str] = Field(default_factory=list, max_length=12)
+    notes: str | None = Field(default=None, max_length=1000)
+    user_id: str | None = Field(default=None, max_length=128)
+
+
+class ExpenseCreateRequest(BaseModel):
+    """Validated expense item for trip budget tracking."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    category: Literal["flights", "hotels", "food", "transportation", "activities", "shopping", "emergency"]
+    title: str = Field(..., min_length=1, max_length=200)
+    amount: float = Field(..., gt=0.0, le=100_000_000.0)
+    day_number: int = Field(default=1, ge=1, le=60)
+    paid_by: str = Field(default="Organizer", min_length=1, max_length=80)
+    notes: str | None = Field(default=None, max_length=400)
+
+
+class PackingItemCreateRequest(BaseModel):
+    """Add a custom item to a trip packing checklist."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    category: Literal["Clothing", "Electronics", "Documents", "Medicines and essentials", "Adventure equipment", "Personal items"]
+    name: str = Field(..., min_length=1, max_length=200)
+    quantity: str = Field(default="1", min_length=1, max_length=40)
+    reason: str | None = Field(default=None, max_length=300)
+
+
+class PackingItemToggleRequest(BaseModel):
+    """Mark or unmark a packing item as packed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    packed: bool
+
+
+class CollabJoinRequest(BaseModel):
+    """Join a collaborative trip workspace via invite code."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    invite_code: str = Field(..., min_length=4, max_length=32)
+    role: Literal["editor", "viewer"] = "editor"
+    user_id: str | None = Field(default=None, max_length=128)
+    user_name: str | None = Field(default=None, max_length=150)
+
+
+class CollabVoteRequest(BaseModel):
+    """Propose or vote on a destination option in a group trip."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    destination_name: str = Field(..., min_length=2, max_length=200)
+    user_id: str | None = Field(default=None, max_length=128)
+    user_name: str | None = Field(default=None, max_length=150)
+
+
+class CollabSuggestionRequest(BaseModel):
+    """Suggest an activity for a shared trip."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(..., min_length=2, max_length=200)
+    day_number: int = Field(default=1, ge=1, le=60)
+    notes: str | None = Field(default=None, max_length=300)
+    user_id: str | None = Field(default=None, max_length=128)
+    user_name: str | None = Field(default=None, max_length=150)
+
+
+class CollabExpenseRequest(BaseModel):
+    """Add a shared expense to split among trip members."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(..., min_length=1, max_length=200)
+    amount: float = Field(..., gt=0.0, le=100_000_000.0)
+    paid_by: str = Field(..., min_length=1, max_length=120)
+    split_among: list[str] = Field(default_factory=list, max_length=50)
+    user_id: str | None = Field(default=None, max_length=128)
+    user_name: str | None = Field(default=None, max_length=150)
+
+
+class FavoriteDestinationRequest(BaseModel):
+    """Save a favorite destination to user profile."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dest_key: str = Field(..., min_length=1, max_length=160)
+    name: str = Field(..., min_length=1, max_length=200)
+    country: str | None = Field(default=None, max_length=120)
+    category: str | None = Field(default=None, max_length=80)
+    notes: str | None = Field(default=None, max_length=500)
+    image_url: str | None = Field(default=None, max_length=1000)
+    place_query: str | None = Field(default=None, max_length=500)
+    latitude: float | None = None
+    longitude: float | None = None
+    user_id: str | None = Field(default=None, max_length=128)
+
+
+class PhotoAnalyzeRequest(BaseModel):
+    """Upload a base64 travel inspiration photograph for destination discovery."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    image_base64: str = Field(..., min_length=16, max_length=12_000_000)
+    filename: str = Field(default="inspiration.jpg", min_length=1, max_length=200)
+    user_notes: str | None = Field(default=None, max_length=500)
