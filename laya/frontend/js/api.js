@@ -89,6 +89,7 @@ window.LayaAPI = (function () {
       request("/api/agent/chat", { method: "POST", body: JSON.stringify(payload) }),
     interpretVoiceCommand: (message, context = {}) =>
       request("/api/agent/interpret", { method: "POST", body: JSON.stringify({ message, context }) }),
+    voiceStatus: () => request("/api/agent/voice-status"),
     loadTripGuide: (tripId, userId) =>
       request(`/api/agent/trips/${encodeURIComponent(tripId)}/guide?${qs({ user_id: userId })}`),
 

@@ -12,8 +12,11 @@ from dotenv import load_dotenv
 DEFAULT_DATABASE_NAME = "laya"
 DEFAULT_SERVER_SELECTION_TIMEOUT_MS = 5000
 DEFAULT_CONNECT_TIMEOUT_MS = 5000
+DEFAULT_LOCAL_AI_URL = "http://127.0.0.1:11434"
+DEFAULT_LOCAL_AI_MODEL = "qwen3:4b"
 
 _URI_CREDENTIALS_PATTERN = re.compile(r"(mongodb(?:\+srv)?://)([^:@/\s]+):([^@/\s]+)@")
+_URL_CREDENTIALS_PATTERN = re.compile(r"(https?://)([^:@/\s]+):([^@/\s]+)@")
 
 
 class ConfigurationError(ValueError):
@@ -35,6 +38,27 @@ def redact_secret(value: str | None) -> str:
     if len(stripped) <= 6:
         return "***"
     return f"{stripped[:2]}***{stripped[-2:]}"
+
+
+def get_app_environment() -> str:
+    """Return normalized environment name ('production' or 'development')."""
+    raw = (
+        os.getenv("ENVIRONMENT")
+        or os.getenv("APP_ENV")
+        or ("production" if os.getenv("RENDER", "").strip().lower() == "true" else "development")
+    )
+    normalized = raw.strip().lower()
+    if normalized in {"prod", "production", "live"}:
+        return "production"
+    return normalized or "development"
+
+
+def is_production_environment() -> bool:
+    """Return True when running in a hosted production environment such as Render."""
+    return (
+        get_app_environment() == "production"
+        or os.getenv("RENDER", "").strip().lower() == "true"
+    )
 
 
 def load_environment(env_file: str | Path | None = None) -> Path | None:
@@ -210,4 +234,125 @@ def get_provider_config(
         hotel_api_url=os.getenv("LAYA_HOTEL_API_URL", "").strip(),
         railcore_api_key=os.getenv("RAILCORE_API_KEY", "").strip(),
         railcore_hmac_secret=os.getenv("RAILCORE_HMAC_SECRET", "").strip(),
+    )
+
+
+def _is_localhost_url(url: str) -> bool:
+    lowered = url.strip().lower()
+    return any(host in lowered for host in ("://127.0.0.1", "://localhost", "://[::1]", "://0.0.0.0"))
+
+
+def _parse_optional_bool(raw: str | None) -> bool | None:
+    if raw is None:
+        return None
+    val = raw.strip().lower()
+    if not val:
+        return None
+    if val in {"1", "true", "yes", "on"}:
+        return True
+    if val in {"0", "false", "no", "off"}:
+        return False
+    return None
+
+
+@dataclass(frozen=True)
+class LocalAIConfig:
+    """Optional local Ollama settings separated cleanly between local dev and production."""
+
+    enabled: bool
+    base_url: str
+    model: str
+    environment: str
+    disabled_reason: str | None = None
+
+    @property
+    def safe_url(self) -> str:
+        return _URL_CREDENTIALS_PATTERN.sub(r"\1***:***@", self.base_url)
+
+    def __repr__(self) -> str:
+        return (
+            f"LocalAIConfig(enabled={self.enabled}, environment={self.environment!r}, "
+            f"model={self.model!r}, safe_url={self.safe_url!r}, disabled_reason={self.disabled_reason!r})"
+        )
+
+
+def get_local_ai_config(
+    env_file: str | Path | None = None,
+    *,
+    reload_env: bool = True,
+) -> LocalAIConfig:
+    """Resolve optional local Ollama configuration for local dev vs production.
+
+    In local development (`ENVIRONMENT=development`), defaults to `http://127.0.0.1:11434`
+    and `qwen3:4b` so running `ollama run qwen3:4b` works out of the box unless explicitly
+    disabled (`LOCAL_AI_ENABLED=false` or `LOCAL_AI_URL=disabled`).
+    In production (`ENVIRONMENT=production` or `RENDER=true`), local Ollama never falls back
+    to localhost and remains disabled unless explicitly enabled with a non-localhost `LOCAL_AI_URL`.
+    """
+    if reload_env:
+        load_environment(env_file=env_file)
+
+    env_name = get_app_environment()
+    in_prod = is_production_environment()
+    explicit_enabled = _parse_optional_bool(os.getenv("LOCAL_AI_ENABLED"))
+    raw_url = os.getenv("LOCAL_AI_URL")
+    raw_model = os.getenv("LOCAL_AI_MODEL")
+    model = (raw_model.strip() if raw_model is not None and raw_model.strip() else DEFAULT_LOCAL_AI_MODEL)
+
+    if explicit_enabled is False:
+        return LocalAIConfig(
+            enabled=False,
+            base_url="",
+            model=model,
+            environment=env_name,
+            disabled_reason="disabled_by_config",
+        )
+
+    if raw_url is not None:
+        cleaned_url = raw_url.strip().rstrip("/")
+        if cleaned_url.lower() in {"", "none", "off", "false", "disabled"}:
+            return LocalAIConfig(
+                enabled=False,
+                base_url="",
+                model=model,
+                environment=env_name,
+                disabled_reason="disabled_by_config",
+            )
+        base_url = cleaned_url
+    else:
+        base_url = "" if in_prod else DEFAULT_LOCAL_AI_URL
+
+    if in_prod:
+        if not base_url:
+            return LocalAIConfig(
+                enabled=False,
+                base_url="",
+                model=model,
+                environment="production",
+                disabled_reason="disabled_in_production",
+            )
+        if _is_localhost_url(base_url) and explicit_enabled is not True:
+            return LocalAIConfig(
+                enabled=False,
+                base_url="",
+                model=model,
+                environment="production",
+                disabled_reason="disabled_in_production",
+            )
+        if explicit_enabled is None:
+            # In production, only use an explicit remote Ollama server if URL is non-localhost
+            return LocalAIConfig(
+                enabled=not _is_localhost_url(base_url),
+                base_url="" if _is_localhost_url(base_url) else base_url,
+                model=model,
+                environment="production",
+                disabled_reason="disabled_in_production" if _is_localhost_url(base_url) else None,
+            )
+
+    return LocalAIConfig(
+        enabled=bool(base_url),
+        base_url=base_url,
+        model=model,
+        environment=env_name,
+        disabled_reason=None if base_url else "disabled_by_config",
     )

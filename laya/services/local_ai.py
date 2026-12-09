@@ -1,13 +1,34 @@
-"""Local Ollama model integration for natural language voice commands."""
+"""Optional local Ollama model integration for natural language voice commands."""
 
 from __future__ import annotations
 
 import json
-import os
+import logging
 from datetime import date
 from typing import Any
 
 import httpx
+
+from laya.config import get_local_ai_config
+
+logger = logging.getLogger(__name__)
+
+_FRIENDLY_DISABLED_MSG = (
+    "Voice command assistant is not enabled in this environment. "
+    "All trip planning, AI Guide chat, fare comparison, and travel tools work normally."
+)
+_FRIENDLY_OFFLINE_MSG = (
+    "Voice command assistant is currently unavailable because the optional local AI service "
+    "cannot be reached. You can continue using the Trip Planner, AI Guide chat, and Fare Search."
+)
+
+
+class LocalAIUnavailableError(RuntimeError):
+    """Raised when the optional local Ollama voice service is disabled or unreachable."""
+
+    def __init__(self, message: str, *, reason: str = "unavailable") -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 VOICE_INTENT_SCHEMA: dict[str, Any] = {
@@ -35,14 +56,65 @@ VOICE_INTENT_SCHEMA: dict[str, Any] = {
 
 
 def ollama_settings() -> tuple[str, str]:
-    base_url = os.getenv("LOCAL_AI_URL", "http://127.0.0.1:11434").strip().rstrip("/")
-    model = os.getenv("LOCAL_AI_MODEL", "qwen3:4b").strip()
-    return base_url, model
+    """Return configured `(base_url, model)` tuple (`base_url` empty when disabled)."""
+    cfg = get_local_ai_config()
+    return cfg.base_url, cfg.model
+
+
+def _friendly_unavailable_message(reason: str | None) -> str:
+    if reason in {"disabled_in_production", "disabled_by_config"}:
+        return _FRIENDLY_DISABLED_MSG
+    return _FRIENDLY_OFFLINE_MSG
+
+
+async def check_local_ai_status() -> dict[str, Any]:
+    """Safely check whether the optional local Ollama service is active and reachable."""
+    cfg = get_local_ai_config()
+    if not cfg.enabled or not cfg.base_url:
+        reason = cfg.disabled_reason or "disabled_by_config"
+        return {
+            "available": False,
+            "enabled": False,
+            "optional": True,
+            "environment": cfg.environment,
+            "reason": reason,
+            "message": _friendly_unavailable_message(reason),
+        }
+
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(1.8, connect=1.0)) as client:
+            resp = await client.get(f"{cfg.base_url}/api/tags")
+            resp.raise_for_status()
+        return {
+            "available": True,
+            "enabled": True,
+            "optional": True,
+            "environment": cfg.environment,
+            "model": cfg.model,
+            "reason": None,
+            "message": "Voice assistant is ready.",
+        }
+    except (httpx.HTTPError, ValueError, TypeError) as exc:
+        logger.info("Optional local Ollama service unavailable (%s): %s", cfg.safe_url, exc)
+        return {
+            "available": False,
+            "enabled": True,
+            "optional": True,
+            "environment": cfg.environment,
+            "model": cfg.model,
+            "reason": "unreachable",
+            "message": _FRIENDLY_OFFLINE_MSG,
+        }
 
 
 async def interpret_voice_command(message: str, context: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Convert a transcript into a constrained travel action using local Ollama."""
-    base_url, model = ollama_settings()
+    """Convert a transcript into a constrained travel action using optional local Ollama."""
+    cfg = get_local_ai_config()
+    if not cfg.enabled or not cfg.base_url:
+        reason = cfg.disabled_reason or "disabled_by_config"
+        raise LocalAIUnavailableError(_friendly_unavailable_message(reason), reason=reason)
+
+    base_url, model = cfg.base_url, cfg.model
     prompt = {
         "transcript": message,
         "current_context": context or {},
@@ -88,8 +160,6 @@ async def interpret_voice_command(message: str, context: dict[str, Any] | None =
             data = response.json()
         result = json.loads(data["message"]["content"])
     except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:
-        raise RuntimeError(
-            "The local AI model is unavailable. Start Ollama and download the configured model "
-            f"('{model}'), then try again. Details: {exc}"
-        ) from exc
+        logger.warning("Local AI request to %s (model=%s) failed: %s", cfg.safe_url, model, exc)
+        raise LocalAIUnavailableError(_FRIENDLY_OFFLINE_MSG, reason="unreachable") from exc
     return result

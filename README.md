@@ -141,22 +141,25 @@ On startup, Laya creates and indexes these collections in `laya`:
 
 ## Transport Fare Search
 
-## Local Voice Assistant (Free Model)
+## Local Voice Assistant (Optional Ollama) & Cloud Deployment
 
-Laya sends recognized voice transcripts to a local Ollama model for intent
-understanding. No hosted AI API key is required. Install [Ollama for Windows](https://ollama.com/download), then open a separate
-PowerShell window and run:
+Laya uses an **optional** local Ollama model (`LOCAL_AI_URL`, `LOCAL_AI_MODEL`) for voice
+transcript intent parsing when running on your local computer (`ENVIRONMENT=development`):
 
 ```powershell
 ollama run qwen3:4b
 ```
 
-The first run downloads the model (about 2.5 GB). Keep Ollama running while Laya
-is open. The backend uses `http://127.0.0.1:11434` and `qwen3:4b` by default; override
-these with `LOCAL_AI_URL` and `LOCAL_AI_MODEL` in `.env` if needed. In the browser, use
-Chrome or Edge, tap the center microphone, and allow microphone access. Voice replies
-use the browser's built-in speech synthesis. Fare searches still depend on configured
-fare data providers, and the app will not book tickets or hotels.
+- **Local Development:** With `ENVIRONMENT=development` (default), Laya uses
+  `LOCAL_AI_URL=http://127.0.0.1:11434` and `LOCAL_AI_MODEL=qwen3:4b` (configurable in `.env`).
+  If Ollama is stopped, Laya never crashes and shows a friendly status message while keeping
+  all trip planning, AI Guide chat, budget optimization, hidden gems, and fare comparison active.
+- **Production Deployment (Render):** Set `ENVIRONMENT=production` and `LOCAL_AI_ENABLED=false`
+  (or use the included `render.yaml` Blueprint). In production, Laya skips localhost Ollama
+  completely—never depending on your personal laptop—and reports voice status cleanly via
+  `GET /api/agent/voice-status` without fabricating mock AI responses.
+  Render builds with `pip install -r requirements.txt` and starts with
+  `uvicorn laya.api.app:app --host 0.0.0.0 --port $PORT`.
 
 The authenticated website includes a **Fare Search** page and the REST endpoint
 `POST /api/fares/search`. Provide `origin`, `destination`, `travel_date` (`YYYY-MM-DD`),

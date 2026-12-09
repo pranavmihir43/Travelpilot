@@ -12,17 +12,27 @@ from laya.services.guide_agent import (
     load_saved_trip_guide_service,
     plan_guided_trip_service,
 )
-from laya.services.local_ai import interpret_voice_command
+from laya.services.local_ai import (
+    LocalAIUnavailableError,
+    check_local_ai_status,
+    interpret_voice_command,
+)
 
 router = APIRouter(prefix="/api/agent", tags=["AI Tourist Guide"])
 
 
-@router.post("/interpret", summary="Interpret a voice transcript with the local AI model")
+@router.get("/voice-status", summary="Check availability of the optional local Ollama voice assistant")
+async def agent_voice_status_endpoint() -> dict[str, object]:
+    """Report whether the optional voice command interpreter is configured and reachable."""
+    return await check_local_ai_status()
+
+
+@router.post("/interpret", summary="Interpret a voice transcript with the optional local AI model")
 async def agent_interpret_endpoint(payload: VoiceCommandRequest) -> dict[str, object]:
-    """Classify a spoken request and extract travel details using the local Ollama model."""
+    """Classify a spoken request and extract travel details using the optional local Ollama model."""
     try:
         intent = await interpret_voice_command(payload.message, payload.context)
-    except RuntimeError as exc:
+    except (LocalAIUnavailableError, RuntimeError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return {"status": "ok", "intent": intent}
 

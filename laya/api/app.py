@@ -25,6 +25,7 @@ from laya.api.routes import (
     trips_router,
 )
 from laya.services.auth import AuthenticationError
+from laya.services.local_ai import LocalAIUnavailableError
 from laya.services.providers.railcore import RailCoreError
 from laya.config import ConfigurationError, redact_mongodb_uri
 from laya.db.connection import (
@@ -51,11 +52,13 @@ _DEFAULT_CORS_ORIGINS = [
 
 def _parse_cors_origins() -> list[str]:
     raw = os.getenv("CORS_ORIGINS", "").strip()
-    if not raw:
-        return _DEFAULT_CORS_ORIGINS
     if raw == "*":
         return ["*"]
-    return [origin.strip() for origin in raw.split(",") if origin.strip()]
+    origins = [origin.strip() for origin in raw.split(",") if origin.strip()] if raw else list(_DEFAULT_CORS_ORIGINS)
+    render_url = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+    if render_url and render_url not in origins:
+        origins.append(render_url)
+    return origins
 
 
 @asynccontextmanager
@@ -146,6 +149,19 @@ def create_app() -> FastAPI:
     @application.exception_handler(RailCoreError)
     async def handle_railcore_error(_request: Request, exc: RailCoreError) -> JSONResponse:
         return JSONResponse(status_code=502, content={"status": "error", "error_type": "rail_provider_error", "message": str(exc)})
+
+    @application.exception_handler(LocalAIUnavailableError)
+    async def handle_local_ai_unavailable(_request: Request, exc: LocalAIUnavailableError) -> JSONResponse:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "error",
+                "error_type": "local_ai_unavailable",
+                "optional": True,
+                "reason": exc.reason,
+                "message": str(exc),
+            },
+        )
 
     application.include_router(health_router)
     application.include_router(auth_router)

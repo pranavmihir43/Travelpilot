@@ -44,6 +44,8 @@
     trips: [],
     chatHistory: [],
     voiceEnabled: false,
+    voiceAvailable: null,
+    voiceUnavailableMessage: "",
     recognition: null,
     voiceSessionActive: false,
     voiceProcessing: false,
@@ -210,6 +212,14 @@
   }
 
   function startVoiceSession() {
+    if (state.voiceAvailable === false) {
+      const msg =
+        state.voiceUnavailableMessage ||
+        "Voice command assistant is currently unavailable. You can still plan trips, chat with Laya Guide, and search fares.";
+      setVoiceStatus(msg);
+      showToast(msg, false);
+      return;
+    }
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
       setVoiceStatus("Voice is not supported in this browser. Use Chrome or Edge, or choose a tool from Menu.");
@@ -245,7 +255,7 @@
       return;
     }
     try {
-      setVoiceStatus("Understanding your request with the local AI model...");
+      setVoiceStatus("Understanding your request...");
       if (typeof API.interpretVoiceCommand !== "function") {
         throw new Error("Laya scripts are out of date. Refresh the page with Ctrl+F5 and try again.");
       }
@@ -380,9 +390,30 @@
       }
       speakGuideReply(reply);
     } catch (error) {
-      setVoiceStatus(error.message);
+      const friendly =
+        error?.message ||
+        "Voice command assistant is currently unavailable. You can continue using the Trip Planner and AI Guide chat.";
+      if (error?.status === 503) {
+        state.voiceAvailable = false;
+        state.voiceUnavailableMessage = friendly;
+        state.voiceSessionActive = false;
+        state.voiceEnabled = false;
+        if (state.recognition) {
+          try { state.recognition.stop(); } catch (_stopErr) {}
+        }
+        const button = $("main-voice-btn");
+        button?.classList.remove("is-listening", "is-session-active");
+        button?.setAttribute("aria-pressed", "false");
+        const label = button?.querySelector(".main-voice-label");
+        if (label) label.textContent = "Voice Unavailable";
+      }
+      setVoiceStatus(friendly);
       state.voiceProcessing = false;
-      if (window.speechSynthesis && state.voiceEnabled) speakGuideReply(error.message);
+      if (error?.status !== 503 && window.speechSynthesis && state.voiceEnabled) {
+        speakGuideReply(friendly);
+      } else {
+        showToast(friendly, false);
+      }
     }
   }
 
@@ -1053,6 +1084,30 @@
     setGuideStep("place");
   }
 
+  async function refreshVoiceAvailability() {
+    if (typeof API.voiceStatus !== "function") return;
+    try {
+      const vs = await API.voiceStatus();
+      state.voiceAvailable = Boolean(vs?.available);
+      const button = $("main-voice-btn");
+      const label = button?.querySelector(".main-voice-label");
+      if (!state.voiceAvailable) {
+        const msg =
+          vs?.message ||
+          "Voice command assistant is currently unavailable. Use the Trip Planner or AI Guide chat anytime.";
+        state.voiceUnavailableMessage = msg;
+        if (button) button.title = msg;
+        if (label && !state.voiceSessionActive) label.textContent = "Voice Concierge";
+        setVoiceStatus(msg);
+      } else {
+        state.voiceUnavailableMessage = "";
+        if (button) button.removeAttribute("title");
+      }
+    } catch (_err) {
+      // Non-blocking readiness check; ignore transient errors
+    }
+  }
+
   async function refreshHealth() {
     const badge = $("db-health-pill");
     try {
@@ -1068,6 +1123,7 @@
         badge.className = "status-pill is-warn";
       }
     }
+    refreshVoiceAvailability();
   }
 
   /* ==================== RENDERING AI TOURIST GUIDE ==================== */
