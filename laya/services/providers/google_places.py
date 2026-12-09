@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -25,6 +26,7 @@ _FIELD_MASK = ",".join(
         "places.regularOpeningHours.weekdayDescriptions",
         "places.websiteUri",
         "places.editorialSummary",
+        "places.photos",
     ]
 )
 
@@ -134,6 +136,12 @@ async def fetch_google_places(
         summary = (item.get("editorialSummary") or {}).get("text")
         rating_raw = item.get("rating")
         rating = float(rating_raw) if rating_raw and 1.0 <= float(rating_raw) <= 5.0 else None
+        photos = item.get("photos") or []
+        photo_name = photos[0].get("name") if isinstance(photos, list) and photos and isinstance(photos[0], dict) else None
+        # Never embed GOOGLE_PLACES_API_KEY in frontend URLs; route via server-side photo proxy
+        image_url = f"/api/discovery/photo-proxy?name={quote(str(photo_name))}" if photo_name else None
+        lat_val = float(loc["latitude"]) if "latitude" in loc else None
+        lon_val = float(loc["longitude"]) if "longitude" in loc else None
         results.append(
             PlaceResult(
                 place_id=f"gp_{item.get('id', len(results) + 1)}",
@@ -141,12 +149,15 @@ async def fetch_google_places(
                 category=(category or "tourist_attraction").lower(),
                 location=location,
                 address=item.get("formattedAddress"),
-                latitude=float(loc["latitude"]) if "latitude" in loc else None,
-                longitude=float(loc["longitude"]) if "longitude" in loc else None,
+                latitude=lat_val,
+                longitude=lon_val,
                 rating=rating,
                 review_count=int(item.get("userRatingCount")) if item.get("userRatingCount") is not None else None,
                 description=summary,
                 opening_hours="; ".join(hours[:2]) if isinstance(hours, list) and hours else None,
+                image_url=image_url,
+                attribution="Google Places API",
+                map_url=f"https://www.google.com/maps/search/?api=1&query={lat_val},{lon_val}" if lat_val is not None and lon_val is not None else None,
                 source="google_places",
             )
         )

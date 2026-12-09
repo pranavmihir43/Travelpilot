@@ -14,6 +14,8 @@ DEFAULT_SERVER_SELECTION_TIMEOUT_MS = 5000
 DEFAULT_CONNECT_TIMEOUT_MS = 5000
 DEFAULT_LOCAL_AI_URL = "http://127.0.0.1:11434"
 DEFAULT_LOCAL_AI_MODEL = "qwen3:4b"
+DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
+DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 
 _URI_CREDENTIALS_PATTERN = re.compile(r"(mongodb(?:\+srv)?://)([^:@/\s]+):([^@/\s]+)@")
 _URL_CREDENTIALS_PATTERN = re.compile(r"(https?://)([^:@/\s]+):([^@/\s]+)@")
@@ -274,6 +276,42 @@ class LocalAIConfig:
             f"LocalAIConfig(enabled={self.enabled}, environment={self.environment!r}, "
             f"model={self.model!r}, safe_url={self.safe_url!r}, disabled_reason={self.disabled_reason!r})"
         )
+
+
+@dataclass(frozen=True)
+class OpenAIConfig:
+    """Optional cloud OpenAI configuration (kept strictly server-side)."""
+
+    api_key: str = ""
+    model: str = DEFAULT_OPENAI_MODEL
+    base_url: str = DEFAULT_OPENAI_BASE_URL
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.api_key.strip())
+
+    def __repr__(self) -> str:
+        return (
+            f"OpenAIConfig(enabled={self.enabled}, model={self.model!r}, "
+            f"api_key={redact_secret(self.api_key)!r}, base_url={self.base_url!r})"
+        )
+
+
+def get_openai_config(
+    env_file: str | Path | None = None,
+    *,
+    reload_env: bool = True,
+) -> OpenAIConfig:
+    """Load optional server-side OpenAI API credentials from environment variables."""
+    if reload_env:
+        load_environment(env_file=env_file)
+
+    return OpenAIConfig(
+        api_key=os.getenv("OPENAI_API_KEY", "").strip(),
+        model=os.getenv("OPENAI_MODEL", DEFAULT_OPENAI_MODEL).strip() or DEFAULT_OPENAI_MODEL,
+        base_url=os.getenv("OPENAI_BASE_URL", DEFAULT_OPENAI_BASE_URL).strip().rstrip("/")
+        or DEFAULT_OPENAI_BASE_URL,
+    )
 
 
 def get_local_ai_config(

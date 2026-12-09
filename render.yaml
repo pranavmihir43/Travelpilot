@@ -23,6 +23,10 @@ services:
         value: https://test.api.amadeus.com
       - key: GOOGLE_PLACES_API_KEY
         sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
       - key: RAILCORE_API_KEY
         sync: false
       - key: RAILCORE_HMAC_SECRET

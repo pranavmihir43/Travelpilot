@@ -71,6 +71,10 @@ window.LayaAPI = (function () {
     // Discovery helpers
     suggestPlaces: (q, limit = 6) =>
       request(`/api/places/suggest?${qs({ q, limit })}`),
+    discoverPlaces: (params) =>
+      request(`/api/places/discover?${qs(params)}`),
+    askPlaces: (payload) =>
+      request("/api/places/ask", { method: "POST", body: JSON.stringify(payload) }),
     getCurrencyRates: (base = "USD") =>
       request(`/api/currency/rates?${qs({ base })}`),
     searchFares: (payload) => request("/api/fares/search", { method: "POST", body: JSON.stringify(payload) }),

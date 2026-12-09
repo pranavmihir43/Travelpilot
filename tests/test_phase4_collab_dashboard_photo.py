@@ -189,3 +189,117 @@ def test_photo_destination_discovery_separates_guesses_from_verified(client: Tes
         json={"image_base64": "aGVsbG8gd29ybGQgbm90IGFuIGltYWdlIQ==", "filename": "fake.txt"},
     )
     assert bad.status_code == 422
+
+
+def test_collaborative_trip_upsert_preserves_created_at_and_avoids_error_40(
+    client: TestClient,
+    mock_db: MockDatabase,
+) -> None:
+    import time
+    from pymongo.errors import OperationFailure
+    from laya.db.operations import (
+        get_collab_trip_doc,
+        save_collab_trip_doc,
+        save_trip_budget_doc,
+        save_trip_packing_doc,
+    )
+
+    # 1. Confirm MockCollection enforces MongoDB ConflictingUpdateOperators (code=40)
+    with pytest.raises(OperationFailure) as exc_info:
+        mock_db["trip_collaborations"].find_one_and_update(
+            {"trip_id": "probe"},
+            {"$set": {"created_at": "2026-01-01"}, "$setOnInsert": {"created_at": "2026-01-01"}},
+            upsert=True,
+        )
+    assert exc_info.value.code == 40
+
+    # 2. Create trip & initialize collaborative workspace
+    trip_res = client.post(
+        "/api/trips",
+        json={
+            "user_id": "owner_collab",
+            "destination": "Munnar",
+            "start_date": "2026-12-22",
+            "end_date": "2026-12-25",
+            "number_of_travellers": 3,
+            "travelling_with": "friends",
+            "total_budget": 24000,
+            "currency": "INR",
+        },
+    )
+    assert trip_res.status_code == 201
+    trip_id = trip_res.json()["trip"]["trip_id"]
+
+    share1 = client.post(f"/api/collab/trips/{trip_id}/share", params={"user_id": "owner_collab"})
+    assert share1.status_code == 200
+    collab1 = share1.json()["collab"]
+    orig_created_at = collab1["created_at"]
+    orig_updated_at = collab1["updated_at"]
+    invite_code = collab1["invite_code"]
+    assert orig_created_at
+    assert orig_updated_at
+    assert len(mock_db["trip_collaborations"].docs) == 1
+
+    # Calling share again must NOT duplicate collaborative records
+    share2 = client.post(f"/api/collab/trips/{trip_id}/share", params={"user_id": "owner_collab"})
+    assert share2.status_code == 200
+    assert len(mock_db["trip_collaborations"].docs) == 1
+    assert share2.json()["collab"]["invite_code"] == invite_code
+
+    # 3. Join member & modify collaborative workspace; created_at preserved, updated_at advances
+    time.sleep(0.01)
+    join_res = client.post(
+        "/api/collab/join",
+        json={"invite_code": invite_code, "user_id": "member_2", "user_name": "Kavya", "role": "editor"},
+    )
+    assert join_res.status_code == 200
+    collab_after_join = join_res.json()["collab"]
+    assert collab_after_join["created_at"] == orig_created_at
+    assert collab_after_join["updated_at"] > orig_updated_at
+    assert len(collab_after_join["members"]) == 2
+    assert len(mock_db["trip_collaborations"].docs) == 1
+
+    time.sleep(0.01)
+    sugg_res = client.post(
+        f"/api/collab/trips/{trip_id}/suggestions",
+        json={"title": "Eravikulam National Park", "day_number": 2, "user_id": "member_2", "user_name": "Kavya"},
+    )
+    assert sugg_res.status_code == 201
+    assert sugg_res.json()["collab"]["created_at"] == orig_created_at
+    assert sugg_res.json()["collab"]["updated_at"] > collab_after_join["updated_at"]
+
+    # 4. Modify trip details -> syncs onto collaborative workspace while preserving created_at
+    time.sleep(0.01)
+    patch_res = client.patch(
+        f"/api/trips/{trip_id}",
+        json={"destination": "Munnar & Top Station", "currency": "USD"},
+    )
+    assert patch_res.status_code == 200
+    synced = get_collab_trip_doc(trip_id=trip_id, db=mock_db)
+    assert synced is not None
+    assert synced["destination"] == "Munnar & Top Station"
+    assert synced["currency"] == "USD"
+    assert synced["created_at"] == orig_created_at
+    assert synced["updated_at"] > sugg_res.json()["collab"]["updated_at"]
+
+    # 5. Direct upsert with created_at in input dict succeeds cleanly across collab, budget & packing
+    time.sleep(0.01)
+    resaved = save_collab_trip_doc(
+        trip_id,
+        {**synced, "created_at": "1999-01-01T00:00:00+00:00"},
+        db=mock_db,
+    )
+    assert resaved["created_at"] == orig_created_at
+    assert resaved["updated_at"] > synced["updated_at"]
+
+    b1 = save_trip_budget_doc(trip_id, "owner_collab", {"total_budget": 24000, "expenses": []}, db=mock_db)
+    time.sleep(0.01)
+    b2 = save_trip_budget_doc(trip_id, "owner_collab", {**b1, "total_budget": 25000}, db=mock_db)
+    assert b2["created_at"] == b1["created_at"]
+    assert b2["updated_at"] > b1["updated_at"]
+
+    p1 = save_trip_packing_doc(trip_id, "owner_collab", {"items": []}, db=mock_db)
+    time.sleep(0.01)
+    p2 = save_trip_packing_doc(trip_id, "owner_collab", {**p1, "items": [{"id": "1", "name": "Jacket"}]}, db=mock_db)
+    assert p2["created_at"] == p1["created_at"]
+    assert p2["updated_at"] > p1["updated_at"]

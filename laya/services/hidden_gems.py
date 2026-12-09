@@ -10,6 +10,7 @@ from urllib.parse import quote_plus
 import httpx
 
 from laya.models import GeoLocation
+from laya.services.providers.global_places import discover_global_places
 from laya.services.providers.open_travel import _default_headers, geocode_destination
 
 logger = logging.getLogger(__name__)
@@ -253,6 +254,47 @@ async def find_hidden_gems_service(
                     continue
 
     gems.sort(key=lambda g: float(g.get("distance_km") or 999))
+    if len(gems) < limit:
+        try:
+            global_places = await discover_global_places(
+                resolved_geo,
+                category=clean_cat if clean_cat in {"waterfalls", "viewpoints"} else None,
+                limit=limit * 2,
+            )
+            for gp in global_places:
+                if len(gems) >= limit:
+                    break
+                if gp.name.lower() in seen_names or gp.latitude is None or gp.longitude is None:
+                    continue
+                seen_names.add(gp.name.lower())
+                mapped_cat = gp.category if gp.category in HIDDEN_GEM_CATEGORIES else (
+                    "cultural" if gp.category in {"temples", "forts_palaces", "monuments", "museums"} else
+                    "photography" if gp.category in {"beaches", "lakes"} else "less_crowded"
+                )
+                if clean_cat and mapped_cat != clean_cat:
+                    continue
+                meta = HIDDEN_GEM_CATEGORIES.get(mapped_cat, HIDDEN_GEM_CATEGORIES["cultural"])
+                dist = round(_haversine_km(anchor_lat, anchor_lon, gp.latitude, gp.longitude), 1)
+                gems.append(
+                    {
+                        "name": gp.name,
+                        "category": mapped_cat,
+                        "category_label": meta["label"],
+                        "location": gp.address or resolved_geo.display_name,
+                        "latitude": gp.latitude,
+                        "longitude": gp.longitude,
+                        "distance_km": dist,
+                        "visit_time": gp.estimated_duration or meta["visit_time"],
+                        "description": gp.description or f"Real {mapped_cat.replace('_', ' ')} attraction in {resolved_geo.query}.",
+                        "image_url": gp.image_url or meta["image_url"],
+                        "map_url": gp.map_url or f"https://www.google.com/maps/search/?api=1&query={gp.latitude},{gp.longitude}",
+                        "source": gp.source,
+                    }
+                )
+            gems.sort(key=lambda g: float(g.get("distance_km") or 999))
+        except Exception as exc:
+            logger.warning("Global Overpass enrichment skipped for hidden gems: %s", exc)
+
     for g in gems:
         g.setdefault("category_label", HIDDEN_GEM_CATEGORIES.get(g["category"], {}).get("label", "Hidden Gem"))
     return {

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from laya.config import ConfigurationError, get_local_ai_config, get_provider_config, redact_mongodb_uri
+from laya.config import ConfigurationError, get_local_ai_config, get_openai_config, get_provider_config, redact_mongodb_uri
 from laya.db.connection import DatabaseError, get_database
 
 router = APIRouter(prefix="/api", tags=["Health"])
@@ -15,6 +15,7 @@ def health_check() -> dict[str, object]:
     """Verify database connectivity and report active travel data providers."""
     providers = get_provider_config(reload_env=False)
     local_ai = get_local_ai_config(reload_env=False)
+    openai_cfg = get_openai_config(reload_env=False)
     db_status = "connected"
     db_name = None
     db_error = None
@@ -38,11 +39,14 @@ def health_check() -> dict[str, object]:
         "database_error": db_error,
         "providers": {
             "openstreetmap": True,
+            "overpass": True,
             "wikipedia": True,
+            "wikidata": True,
             "open_meteo": True,
             "google_places": providers.has_google_places,
             "amadeus": providers.has_amadeus,
             "railcore_train_fares": providers.has_train_fares,
+            "openai": openai_cfg.enabled,
             "local_ai_configured": local_ai.enabled,
             "local_ai_optional": True,
         },

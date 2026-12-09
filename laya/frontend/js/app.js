@@ -52,6 +52,12 @@
     voiceTripDraft: {},
     voiceConversation: [],
     speechSequence: 0,
+    discoverCategory: "all",
+    discoverPage: 1,
+    discoverLat: null,
+    discoverLon: null,
+    discoverLastPayload: null,
+    discoverMapInstance: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -1031,6 +1037,10 @@
       loadHistory("hotels");
     } else if (pageName === "dashboard") {
       loadAndRenderDashboard();
+    } else if (pageName === "discover") {
+      if (!state.discoverLastPayload) {
+        runGlobalPlacesDiscovery({ page: 1 });
+      }
     } else if (pageName === "intelligence") {
       const targetLoc = $("intel-location")?.value?.trim() || state.activeGuide?.short_destination || "Sikkim";
       loadAndRenderIntelligence("standalone-intel-results", targetLoc, {
@@ -2235,6 +2245,227 @@
   }
 
   /* ==================== EVENT BINDINGS ==================== */
+  /* ==================== GLOBAL PLACES DISCOVERY & INTERACTIVE MAP ==================== */
+  async function runGlobalPlacesDiscovery(opts = {}) {
+    const grid = $("discover-results-grid");
+    const status = $("discover-status-bar");
+    const coverageBar = $("discover-coverage-bar");
+    const pagWrap = $("discover-pagination");
+    const aiBox = $("discover-ai-curation");
+    const mapWrap = $("discover-map-wrap");
+    if (!grid || !status) return;
+
+    const locInput = $("discover-location");
+    const locVal = (opts.location !== undefined ? opts.location : locInput?.value || "").trim();
+    if (opts.lat != null && opts.lon != null) {
+      state.discoverLat = opts.lat;
+      state.discoverLon = opts.lon;
+    } else if (opts.clearCoords !== false && opts.location !== undefined) {
+      state.discoverLat = null;
+      state.discoverLon = null;
+    }
+    if (opts.bbox !== undefined) {
+      state.discoverBbox = opts.bbox;
+    } else if (opts.clearBbox !== false && (opts.location !== undefined || opts.clearCoords !== false)) {
+      state.discoverBbox = null;
+    }
+    const page = opts.page || state.discoverPage || 1;
+    const category = opts.category !== undefined ? opts.category : state.discoverCategory;
+    const radiusVal = opts.radius_km !== undefined ? opts.radius_km : ($("discover-radius")?.value || "");
+    const aiQuery = (opts.ai_query !== undefined ? opts.ai_query : "").trim();
+    state.discoverPage = page;
+    state.discoverCategory = category || "all";
+
+    status.textContent = "Searching worldwide geographic providers (Overpass, Wikidata, Wikipedia, Wikimedia Commons & Photon)...";
+    if (coverageBar) coverageBar.hidden = true;
+    grid.innerHTML = `<div class="loading-card">Resolving geography &amp; discovering real attractions, natural wonders, local food &amp; adventure spots...</div>`;
+    if (pagWrap) pagWrap.innerHTML = "";
+    if (aiBox && !opts.recommend && !aiQuery) aiBox.hidden = true;
+
+    try {
+      const bboxParam = Array.isArray(state.discoverBbox) && state.discoverBbox.length === 4
+        ? state.discoverBbox.map((v) => Number(v).toFixed(4)).join(",")
+        : "";
+      const res = await API.discoverPlaces({
+        location: locVal,
+        lat: state.discoverLat,
+        lon: state.discoverLon,
+        radius_km: radiusVal,
+        bbox: bboxParam,
+        ai_query: aiQuery,
+        category: state.discoverCategory === "all" ? "" : state.discoverCategory,
+        page,
+        page_size: 12,
+        sort_by: $("discover-sort")?.value || "relevance",
+        recommend: opts.recommend || aiQuery ? "true" : "",
+        preferences: $("discover-prefs")?.value || "",
+        days: 3,
+      });
+      state.discoverLastPayload = res;
+      if (locInput && res.resolved_location && state.discoverLat != null) {
+        locInput.value = res.resolved_location;
+      }
+      renderDiscoverPayload(res);
+    } catch (err) {
+      status.textContent = `Discovery error: ${err.message}`;
+      grid.innerHTML = `<div class="empty-card">Could not retrieve places (${escapeHtml(err.message)}). Verify the destination name or coordinates and try again.</div>`;
+      if (mapWrap) mapWrap.innerHTML = "";
+    }
+  }
+
+  function renderDiscoverPayload(res) {
+    const grid = $("discover-results-grid");
+    const status = $("discover-status-bar");
+    const coverageBar = $("discover-coverage-bar");
+    const pagWrap = $("discover-pagination");
+    const aiBox = $("discover-ai-curation");
+    const mapWrap = $("discover-map-wrap");
+    if (!grid || !status) return;
+
+    const places = res.places || [];
+    const total = Number(res.total_count ?? places.length);
+    status.innerHTML = `Showing <strong>${places.length}</strong> of <strong>${total}</strong> places in <strong>${escapeHtml(res.resolved_location || res.location)}</strong> · Sources: ${escapeHtml(res.source || "openstreetmap")} · Page ${res.page || 1} of ${res.total_pages || 1}`;
+
+    if (coverageBar && res.coverage) {
+      const cov = res.coverage;
+      const sa = cov.search_area || {};
+      const okSources = (cov.sources_succeeded || []).join(", ") || "none";
+      const downSources = (cov.providers_unavailable || []).map((u) => u.provider).join(", ");
+      coverageBar.hidden = false;
+      coverageBar.innerHTML = `
+        <span><strong>Search Area:</strong> ${escapeHtml(String(sa.radius_km || "auto"))} km radius${sa.partitioned ? ` (partitioned into ${sa.tiles_queried} tiles)` : ""}</span>
+        <span><strong>Sources Returned Data:</strong> ${escapeHtml(okSources)}</span>
+        ${downSources ? `<span><strong>Unavailable/Rate-Limited:</strong> ${escapeHtml(downSources)}</span>` : ""}
+        <span>${escapeHtml(cov.coverage_note || "")}</span>
+      `;
+    }
+
+    if (aiBox && (res.ai_answer || res.ai_curation)) {
+      const ans = res.ai_answer;
+      const ai = res.ai_curation;
+      const ansHtml = ans
+        ? `
+          <div style="padding-bottom:10px;border-bottom:1px solid var(--border);">
+            <div class="dmap-toolbar">
+              <h4>Geospatial AI Answer</h4>
+              <span class="slot-pill">${escapeHtml(ans.ai_provider || "grounded")}</span>
+            </div>
+            <p style="margin:6px 0 4px;">${escapeHtml(ans.answer || "")}</p>
+            <p class="muted-dark" style="margin:0;font-size:0.78rem;">${escapeHtml(ans.limitations_note || "")}</p>
+          </div>`
+        : "";
+      const daysHtml = ai && (ai.day_plans || []).length
+        ? (ai.day_plans || [])
+            .map(
+              (d) => `
+              <div class="discover-ai-day-box">
+                <strong>Day ${d.day_number}: ${escapeHtml(d.theme || "")}</strong>
+                <ol style="margin:6px 0 0 18px;padding:0;">
+                  ${(d.stops || []).map((s) => `<li>${escapeHtml(s.name)}${s.estimated_duration ? ` <span class="muted-dark">(${escapeHtml(s.estimated_duration)})</span>` : ""}</li>`).join("")}
+                </ol>
+              </div>`
+            )
+            .join("")
+        : "";
+      const routeHtml = ai
+        ? `
+          <div class="dmap-toolbar" style="${ansHtml ? "margin-top:10px;" : ""}">
+            <h4>${ai.used_openai ? "OpenAI Curated Sightseeing Route" : "AI Grounded Sightseeing Route"}</h4>
+            <span class="slot-pill">${escapeHtml(ai.ai_provider || "grounded")}</span>
+          </div>
+          <p class="muted-dark" style="margin:0;">${escapeHtml(ai.summary || "")}</p>
+          ${daysHtml ? `<div class="discover-ai-days">${daysHtml}</div>` : ""}`
+        : "";
+      aiBox.hidden = false;
+      aiBox.innerHTML = ansHtml + routeHtml;
+    } else if (aiBox) {
+      aiBox.hidden = true;
+    }
+
+    if (mapWrap && window.LayaDiscoveryMap) {
+      state.discoverMapInstance = window.LayaDiscoveryMap.render(mapWrap, {
+        places,
+        route: res.ai_curation?.optimized_route || [],
+        center: res.center,
+        onSearchArea: (area) => {
+          runGlobalPlacesDiscovery({
+            location: `${area.lat.toFixed(4)}, ${area.lon.toFixed(4)}`,
+            lat: area.lat,
+            lon: area.lon,
+            bbox: area.bbox,
+            clearBbox: false,
+            clearCoords: false,
+            page: 1,
+          });
+        },
+        onPlanHere: (placeText) => {
+          state.placeQuery = placeText;
+          if ($("place-blank-input")) $("place-blank-input").value = placeText;
+          setPage("guide");
+          setGuideStep("details");
+        },
+      });
+    }
+
+    if (!places.length) {
+      grid.innerHTML = `<div class="empty-card">No places matched this filter in ${escapeHtml(res.resolved_location || res.location)}. Try widening the radius, switching to "All Places", or panning the map.</div>`;
+    } else {
+      grid.innerHTML = places
+        .map((p) => {
+          const coords =
+            p.latitude != null && p.longitude != null
+              ? `${Number(p.latitude).toFixed(4)}° N, ${Number(p.longitude).toFixed(4)}° E`
+              : "Coordinates unavailable";
+          const catLabel = String(p.category || "attraction").replace(/_/g, " ").toUpperCase();
+          return `
+          <article class="discover-card">
+            ${
+              p.image_url
+                ? `<img class="discover-card-img" src="${escapeHtml(p.image_url)}" alt="${escapeHtml(p.name)}" loading="lazy" decoding="async" />`
+                : `<div class="discover-card-noimg">${escapeHtml(catLabel)} · ${escapeHtml(coords)}</div>`
+            }
+            <div class="discover-card-body">
+              <div class="discover-card-badges">
+                <span class="slot-pill">${escapeHtml(catLabel)}</span>
+                ${p.is_hidden_gem ? `<span class="type-badge-sm">HIDDEN GEM</span>` : ""}
+                ${p.distance_km != null ? `<span class="stop-cost-chip">${Number(p.distance_km).toFixed(1)} km from center</span>` : ""}
+              </div>
+              <h4>${escapeHtml(p.name)}</h4>
+              ${p.description ? `<p class="guide-tip-text">${escapeHtml(p.description)}</p>` : ""}
+              <div class="discover-facts-list">
+                <span><strong>Address:</strong> ${escapeHtml(p.address || p.location || "See map coordinates")}</span>
+                <span><strong>Coordinates:</strong> ${escapeHtml(coords)}</span>
+                ${p.estimated_duration ? `<span><strong>Est. duration:</strong> ${escapeHtml(p.estimated_duration)}</span>` : ""}
+                ${p.opening_hours ? `<span><strong>Hours:</strong> ${escapeHtml(p.opening_hours)}</span>` : ""}
+                ${p.entry_fee ? `<span><strong>Entry fee:</strong> ${escapeHtml(p.entry_fee)}</span>` : ""}
+                ${p.contact_phone ? `<span><strong>Contact:</strong> ${escapeHtml(p.contact_phone)}</span>` : ""}
+                ${p.accessibility ? `<span><strong>Accessibility:</strong> ${escapeHtml(p.accessibility)}</span>` : ""}
+              </div>
+              <div class="guide-stop-links">
+                <button class="btn-outline-sm js-discover-focus" type="button" data-pid="${escapeHtml(p.place_id)}">On Map</button>
+                ${p.map_url ? `<a class="btn-outline-sm" href="${escapeHtml(p.map_url)}" target="_blank" rel="noopener">Maps ↗</a>` : ""}
+                ${p.website ? `<a class="btn-outline-sm" href="${escapeHtml(p.website)}" target="_blank" rel="noopener">Website ↗</a>` : ""}
+                ${p.wikipedia_url ? `<a class="btn-outline-sm" href="${escapeHtml(p.wikipedia_url)}" target="_blank" rel="noopener">Wikipedia</a>` : ""}
+                <button class="btn-orange-sm js-discover-plan" type="button" data-place="${escapeHtml(p.name + ", " + (p.location || ""))}">Plan Here →</button>
+              </div>
+              ${p.attribution ? `<p class="discover-card-attr">${escapeHtml(p.attribution)}</p>` : ""}
+            </div>
+          </article>`;
+        })
+        .join("");
+    }
+
+    if (pagWrap) {
+      const curPage = Number(res.page || 1);
+      const totPages = Number(res.total_pages || 1);
+      pagWrap.innerHTML = `
+        <button id="discover-prev-page" class="btn-outline-sm" type="button" ${curPage <= 1 ? "disabled" : ""}>← Previous</button>
+        <span class="muted-dark">Page ${curPage} of ${totPages} (${total} total)</span>
+        <button id="discover-next-page" class="btn-outline-sm" type="button" ${!res.has_more ? "disabled" : ""}>Next →</button>
+      `;
+    }
+  }
+
   function bindEvents() {
     const focusPlannerInput = () => {
       startNewTrip();
@@ -3351,6 +3582,167 @@
         showToast("Travel preferences saved to MongoDB Atlas!");
       } catch (err) {
         showToast(err.message, true);
+      }
+    });
+
+    // Global Places Discovery Events
+    let discoverSuggestTimer = null;
+    $("discover-location")?.addEventListener("input", () => {
+      state.discoverLat = null;
+      state.discoverLon = null;
+      const q = $("discover-location")?.value?.trim() || "";
+      window.clearTimeout(discoverSuggestTimer);
+      const box = $("discover-suggestions-box");
+      if (q.length < 2) {
+        if (box) { box.innerHTML = ""; box.classList.remove("is-open"); }
+        return;
+      }
+      discoverSuggestTimer = window.setTimeout(async () => {
+        try {
+          const res = await API.suggestPlaces(q, 6);
+          const list = res.suggestions || [];
+          if (!box) return;
+          if (!list.length) {
+            box.innerHTML = "";
+            box.classList.remove("is-open");
+            return;
+          }
+          box.classList.add("is-open");
+          box.innerHTML = list
+            .map(
+              (item) => `
+              <button class="suggest-item js-discover-suggest" type="button" data-label="${escapeHtml(item.display_name)}" data-lat="${item.latitude}" data-lon="${item.longitude}">
+                <strong>${escapeHtml(item.short_name)}</strong>
+                <span>${escapeHtml(item.subtitle || item.display_name)}</span>
+              </button>`
+            )
+            .join("");
+        } catch (_err) {
+          // Optional autocomplete
+        }
+      }, 280);
+    });
+
+    $("discover-suggestions-box")?.addEventListener("click", (e) => {
+      const btn = e.target.closest(".js-discover-suggest");
+      if (!btn) return;
+      if ($("discover-location")) $("discover-location").value = btn.dataset.label || "";
+      $("discover-suggestions-box")?.classList.remove("is-open");
+      runGlobalPlacesDiscovery({
+        location: btn.dataset.label,
+        lat: Number(btn.dataset.lat),
+        lon: Number(btn.dataset.lon),
+        page: 1,
+      });
+    });
+
+    $("discover-search-form")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      $("discover-suggestions-box")?.classList.remove("is-open");
+      runGlobalPlacesDiscovery({ page: 1, clearCoords: false, clearBbox: true });
+    });
+
+    $("discover-ask-form")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const q = $("discover-ai-question")?.value?.trim() || "";
+      if (!q) {
+        showToast("Enter a question like 'Find every waterfall around this location'.", true);
+        return;
+      }
+      runGlobalPlacesDiscovery({ page: 1, ai_query: q, recommend: true, clearCoords: false, clearBbox: false });
+    });
+
+    document.querySelectorAll(".js-discover-ask-chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const q = btn.dataset.q || "";
+        if ($("discover-ai-question")) $("discover-ai-question").value = q;
+        runGlobalPlacesDiscovery({ page: 1, ai_query: q, recommend: true, clearCoords: false, clearBbox: false });
+      });
+    });
+
+    $("discover-radius")?.addEventListener("change", () => {
+      runGlobalPlacesDiscovery({ page: 1, clearCoords: false, clearBbox: true });
+    });
+
+    $("discover-ai-btn")?.addEventListener("click", () => {
+      runGlobalPlacesDiscovery({ page: 1, recommend: true, clearCoords: false, clearBbox: false });
+    });
+
+    $("discover-sort")?.addEventListener("change", () => {
+      runGlobalPlacesDiscovery({ page: 1, clearCoords: false });
+    });
+
+    $("discover-current-loc-btn")?.addEventListener("click", () => {
+      if (!navigator.geolocation) {
+        showToast("Geolocation is unavailable in this browser. Enter coordinates or city manually.", true);
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          runGlobalPlacesDiscovery({
+            location: `${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`,
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude,
+            page: 1,
+          });
+        },
+        () => showToast("Location permission denied. Enter city or coordinates manually.", true),
+        { timeout: 8000 }
+      );
+    });
+
+    $("discover-view-toggle")?.addEventListener("click", (e) => {
+      const stage = $("discover-stage");
+      if (!stage) return;
+      const modes = ["split", "map", "list"];
+      const labels = { split: "View: Map + List", map: "View: Map Only", list: "View: List Only" };
+      const cur = stage.dataset.view || "split";
+      const next = modes[(modes.indexOf(cur) + 1) % modes.length];
+      stage.dataset.view = next;
+      e.currentTarget.textContent = labels[next];
+      if (next !== "list" && state.discoverLastPayload) {
+        renderDiscoverPayload(state.discoverLastPayload);
+      }
+    });
+
+    document.querySelectorAll(".js-discover-city").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if ($("discover-location")) $("discover-location").value = btn.dataset.loc || "";
+        runGlobalPlacesDiscovery({ location: btn.dataset.loc, page: 1 });
+      });
+    });
+
+    $("discover-category-pills")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-cat]");
+      if (!btn) return;
+      document.querySelectorAll("#discover-category-pills [data-cat]").forEach((b) => {
+        b.classList.toggle("is-active", b === btn);
+      });
+      runGlobalPlacesDiscovery({ category: btn.dataset.cat || "all", page: 1, clearCoords: false });
+    });
+
+    $("discover-results-grid")?.addEventListener("click", (e) => {
+      const focusBtn = e.target.closest(".js-discover-focus[data-pid]");
+      if (focusBtn) {
+        state.discoverMapInstance?.focusPlace(focusBtn.dataset.pid);
+        $("discover-map-wrap")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        return;
+      }
+      const planBtn = e.target.closest(".js-discover-plan[data-place]");
+      if (planBtn) {
+        const placeText = planBtn.dataset.place || "";
+        state.placeQuery = placeText;
+        if ($("place-blank-input")) $("place-blank-input").value = placeText;
+        setPage("guide");
+        setGuideStep("details");
+      }
+    });
+
+    $("discover-pagination")?.addEventListener("click", (e) => {
+      if (e.target.closest("#discover-prev-page")) {
+        runGlobalPlacesDiscovery({ page: Math.max(1, (state.discoverPage || 1) - 1), clearCoords: false });
+      } else if (e.target.closest("#discover-next-page")) {
+        runGlobalPlacesDiscovery({ page: (state.discoverPage || 1) + 1, clearCoords: false });
       }
     });
   }

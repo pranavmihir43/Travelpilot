@@ -2047,6 +2047,321 @@ select option {
   }
 }
 
+/* ==================== GLOBAL PLACES DISCOVERY & INTERACTIVE MAP ==================== */
+.discover-shell {
+  padding: clamp(22px, 3dvw, 36px);
+}
+
+.discover-top-actions,
+.discover-quick-cities,
+.discover-submit-pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.discover-search-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 1.8fr) minmax(150px, 0.7fr) minmax(190px, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+  margin-top: 14px;
+}
+
+.discover-query-group {
+  position: relative;
+}
+
+.discover-quick-cities {
+  margin-top: 14px;
+}
+
+.discover-cat-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 14px;
+}
+
+.discover-status-bar {
+  margin-top: 14px;
+  padding: 10px 14px;
+  background: var(--bg-main);
+  border: 1px solid var(--border);
+  border-inline-start: 2px solid var(--accent-emerald);
+  color: var(--text-secondary);
+  font-size: 0.84rem;
+}
+
+.discover-ai-curation {
+  margin-top: 14px;
+  padding: 14px 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--gold);
+  border-radius: var(--radius-sm);
+}
+
+.discover-ai-curation h4 {
+  margin: 0 0 6px;
+  color: var(--gold-light);
+}
+
+.discover-ai-days {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.discover-ai-day-box {
+  background: var(--bg-main);
+  border: 1px solid var(--border);
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+}
+
+.discover-stage[data-view="map"] .discover-list-wrap {
+  display: none;
+}
+
+.discover-stage[data-view="list"] .discover-map-wrap {
+  display: none;
+}
+
+.discover-map-wrap {
+  margin-top: 16px;
+  background: var(--bg-main);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px;
+}
+
+.dmap-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.dmap-stats {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.dmap-route-pill {
+  padding: 2px 8px;
+  background: var(--sunset-soft);
+  border: 1px solid var(--sunset-border);
+  color: var(--gold-light);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.dmap-controls {
+  display: flex;
+  gap: 6px;
+}
+
+.dmap-stage {
+  position: relative;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  background: var(--bg-main);
+}
+
+.dmap-canvas {
+  display: block;
+  width: 100%;
+  cursor: grab;
+}
+
+.dmap-canvas:active {
+  cursor: grabbing;
+}
+
+.dmap-popup {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  width: min(320px, calc(100% - 24px));
+  background: var(--bg-secondary);
+  border: 1px solid var(--gold);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  box-shadow: var(--shadow-lg);
+  z-index: 4;
+}
+
+.dmap-popup-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.dmap-popup-img {
+  width: 100%;
+  height: 120px;
+  object-fit: cover;
+  margin-bottom: 8px;
+}
+
+.dmap-popup h4 {
+  margin: 0 0 4px;
+  font-size: 1.02rem;
+}
+
+.dmap-popup-desc {
+  font-size: 0.8rem;
+  margin: 6px 0;
+  color: var(--text-secondary);
+}
+
+.dmap-popup-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.74rem;
+  color: var(--gold-light);
+  margin-bottom: 8px;
+}
+
+.dmap-attribution {
+  margin: 8px 0 0;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.discover-results-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 16px;
+  margin-top: 18px;
+}
+
+.discover-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: border-color 0.22s ease;
+}
+
+.discover-card:hover {
+  border-color: var(--gold);
+}
+
+.discover-card-img {
+  width: 100%;
+  height: 185px;
+  object-fit: cover;
+  display: block;
+}
+
+.discover-card-noimg {
+  padding: 14px 16px;
+  background: var(--bg-main);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.74rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--gold-light);
+}
+
+.discover-card-body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+}
+
+.discover-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.discover-facts-list {
+  display: grid;
+  gap: 4px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.discover-facts-list span strong {
+  color: var(--text-primary);
+}
+
+.discover-card-attr {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.discover-pagination {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 960px) {
+  .discover-search-grid,
+  .discover-search-grid-universal,
+  .discover-ask-bar {
+    grid-template-columns: 1fr;
+    flex-direction: column;
+  }
+}
+
+.discover-search-grid-universal {
+  grid-template-columns: minmax(220px, 2fr) minmax(120px, 0.85fr) minmax(140px, 0.9fr) minmax(150px, 1fr) auto;
+}
+
+.discover-ask-bar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.discover-ask-bar input {
+  flex: 1 1 auto;
+}
+
+.discover-coverage-bar {
+  margin-top: 8px;
+  padding: 10px 14px;
+  background: var(--bg-main);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+
+.discover-coverage-bar strong {
+  color: var(--gold-light);
+}
+
 /* ==================== RESPONSIVE BREAKPOINTS ==================== */
 @media (max-width: 1080px) {
   .editorial-globe-grid {

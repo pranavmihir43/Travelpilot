@@ -255,3 +255,17 @@ class PhotoAnalyzeRequest(BaseModel):
     image_base64: str = Field(..., min_length=16, max_length=12_000_000)
     filename: str = Field(default="inspiration.jpg", min_length=1, max_length=200)
     user_notes: str | None = Field(default=None, max_length=500)
+
+
+class PlacesAskRequest(BaseModel):
+    """Natural-language geospatial AI question over real discovered places."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(..., min_length=2, max_length=600)
+    location: str = Field(default="", max_length=400)
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
+    radius_km: float | None = Field(default=None, ge=1.0, le=80.0)
+    bbox: list[float] | None = Field(default=None, min_length=4, max_length=4)
+    page_size: int = Field(default=20, ge=1, le=30)

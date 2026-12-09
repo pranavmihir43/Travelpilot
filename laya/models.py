@@ -162,6 +162,7 @@ class GeoLocation(BaseModel):
     longitude: float
     bounding_box: list[float] | None = None  # [south, north, west, east]
     country: str | None = None
+    place_type: str | None = None
     source: str = "nominatim"
 
 
@@ -182,6 +183,17 @@ class PlaceResult(BaseModel):
     description: str | None = Field(default=None, max_length=4000)
     wikipedia_url: str | None = Field(default=None, max_length=2000)
     opening_hours: str | None = Field(default=None, max_length=500)
+    image_url: str | None = Field(default=None, max_length=2000)
+    distance_km: float | None = Field(default=None, ge=0.0)
+    entry_fee: str | None = Field(default=None, max_length=300)
+    estimated_duration: str | None = Field(default=None, max_length=120)
+    website: str | None = Field(default=None, max_length=2000)
+    contact_phone: str | None = Field(default=None, max_length=120)
+    accessibility: str | None = Field(default=None, max_length=160)
+    attribution: str | None = Field(default=None, max_length=300)
+    wikidata_id: str | None = Field(default=None, max_length=64)
+    map_url: str | None = Field(default=None, max_length=2000)
+    is_hidden_gem: bool = False
     source: str = Field(default="openstreetmap", max_length=64)
 
 

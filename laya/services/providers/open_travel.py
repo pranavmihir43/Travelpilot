@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from datetime import date, timedelta
@@ -17,15 +18,19 @@ from laya.models import (
     WeatherDay,
     WeatherForecast,
 )
+from laya.services.providers.global_places import (
+    discover_global_places,
+    parse_coordinates,
+)
 
 logger = logging.getLogger(__name__)
 
-_USER_AGENT = "Laya-MCP/0.3 (travel-assistant)"
-_NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
+_USER_AGENT = "Laya-MCP/0.4 (travel-assistant)"
 _PHOTON_URL = "https://photon.komoot.io/api/"
+_PHOTON_REVERSE_URL = "https://photon.komoot.io/reverse"
 _OPEN_METEO_GEO_URL = "https://geocoding-api.open-meteo.com/v1/search"
 _OPEN_METEO_FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
-_WIKIPEDIA_API_URL = "https://en.wikipedia.org/w/api.php"
+_OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 
 _WMO_WEATHER_CODES: dict[int, str] = {
     0: "Clear sky",
@@ -152,12 +157,14 @@ def extract_location_candidates(raw_query: str) -> list[str]:
     if parts:
         _add(parts[0])
 
-    # Extract capitalized multi-word or single-word place names anywhere in text
+    # Extract capitalized multi-word or single-word place names before falling back to country
+    skip_words = {
+        "plan", "trip", "days", "budget", "hotel", "hotels", "beach", "beaches",
+        "museum", "museums", "restaurant", "restaurants", "food", "stay", "stays",
+    }
+    country_tail = parts[1].lower() if len(parts) == 2 else None
     for match in re.findall(r"\b([A-Z][a-zA-ZÀ-ÿ]{2,}(?:\s+[A-Z][a-zA-ZÀ-ÿ]{2,}){0,2})\b", stripped):
-        if match.lower() not in {
-            "plan", "trip", "days", "budget", "hotel", "hotels", "beach", "beaches",
-            "museum", "museums", "restaurant", "restaurants", "food", "stay", "stays",
-        }:
+        if match.lower() not in skip_words and match.lower() != country_tail:
             _add(match)
 
     # Fallback: first 4 words
@@ -170,72 +177,176 @@ def extract_location_candidates(raw_query: str) -> list[str]:
 
 
 async def _geocode_single(client: httpx.AsyncClient, query: str) -> GeoLocation | None:
-    """Attempt to geocode a single candidate query via Nominatim then Open-Meteo."""
-    try:
-        resp = await client.get(
-            _NOMINATIM_URL,
-            params={
-                "q": query,
-                "format": "jsonv2",
-                "limit": 1,
-                "addressdetails": 1,
-            },
+    """Attempt to geocode coordinates or a destination via Open-Meteo then Photon (no bulk Nominatim)."""
+    parsed_coords = parse_coordinates(query)
+    if parsed_coords is not None:
+        lat, lon = parsed_coords
+        display = f"{lat:.4f}, {lon:.4f}"
+        country = None
+        try:
+            rev = await client.get(_PHOTON_REVERSE_URL, params={"lat": lat, "lon": lon})
+            rev.raise_for_status()
+            feats = (rev.json() or {}).get("features") or []
+            if feats:
+                props = feats[0].get("properties") or {}
+                city = props.get("city") or props.get("town") or props.get("state") or props.get("name")
+                country = props.get("country")
+                display = ", ".join(str(x) for x in (city, props.get("state"), country) if x) or display
+        except (httpx.HTTPError, ValueError):
+            pass
+        return GeoLocation(
+            query=query,
+            display_name=_clip(display, 300) or query,
+            latitude=lat,
+            longitude=lon,
+            bounding_box=None,
+            country=country,
+            source="coordinates",
         )
-        resp.raise_for_status()
-        items = resp.json()
-        if isinstance(items, list) and items:
-            top = items[0]
-            bbox_raw = top.get("boundingbox")
-            bbox = (
-                [float(x) for x in bbox_raw]
-                if isinstance(bbox_raw, list) and len(bbox_raw) == 4
-                else None
-            )
-            addr = top.get("address") or {}
-            return GeoLocation(
-                query=query,
-                display_name=_clip(top.get("display_name"), 300) or query,
-                latitude=float(top["lat"]),
-                longitude=float(top["lon"]),
-                bounding_box=bbox,
-                country=addr.get("country"),
-                source="nominatim",
-            )
-    except (httpx.HTTPError, ValueError, KeyError) as exc:
-        logger.warning("Nominatim geocoding failed for '%s': %s", query[:80], exc)
 
-    try:
-        resp = await client.get(
-            _OPEN_METEO_GEO_URL,
-            params={"name": query, "count": 1, "language": "en", "format": "json"},
+    if "," in query:
+        city_q, country_q = [p.strip() for p in query.split(",", 1)]
+    else:
+        city_q, country_q = query.strip(), ""
+
+    async def _query_om() -> list[dict[str, Any]]:
+        try:
+            resp = await client.get(
+                _OPEN_METEO_GEO_URL,
+                params={"name": city_q or query, "count": 6, "language": "en", "format": "json"},
+            )
+            resp.raise_for_status()
+            return list((resp.json() or {}).get("results") or [])
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            logger.warning("Open-Meteo geocoding failed for '%s': %s", query[:80], exc)
+            return []
+
+    async def _query_ph() -> list[dict[str, Any]]:
+        try:
+            ph_resp = await client.get(_PHOTON_URL, params={"q": query, "limit": 4}, timeout=5.0)
+            ph_resp.raise_for_status()
+            return list((ph_resp.json() or {}).get("features") or [])
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            logger.warning("Photon geocoding failed for '%s': %s", query[:80], exc)
+            return []
+
+    om_results, ph_features = await asyncio.gather(_query_om(), _query_ph())
+
+    # Prefer Photon extent when it matches the queried administrative/island/park boundary
+    ph_bbox: list[float] | None = None
+    ph_type: str | None = None
+    if ph_features:
+        p0 = ph_features[0].get("properties") or {}
+        extent = p0.get("extent")
+        if isinstance(extent, list) and len(extent) == 4:
+            ph_bbox = [float(extent[3]), float(extent[1]), float(extent[0]), float(extent[2])]
+        ph_type = str(p0.get("osm_value") or p0.get("osm_key") or "").strip() or None
+
+    if om_results:
+        first = om_results[0]
+        if country_q:
+            matched = next(
+                (
+                    item
+                    for item in om_results
+                    if country_q.lower() in str(item.get("country") or "").lower()
+                    or country_q.lower() in str(item.get("admin1") or "").lower()
+                ),
+                None,
+            )
+            if matched:
+                first = matched
+        display = ", ".join(
+            str(x)
+            for x in (first.get("name"), first.get("admin1"), first.get("country"))
+            if x
         )
-        resp.raise_for_status()
-        payload = resp.json()
-        results = payload.get("results") or []
-        if results:
-            first = results[0]
-            display = ", ".join(
-                str(x)
-                for x in (first.get("name"), first.get("admin1"), first.get("country"))
-                if x
-            )
-            return GeoLocation(
-                query=query,
-                display_name=_clip(display, 300) or query,
-                latitude=float(first["latitude"]),
-                longitude=float(first["longitude"]),
-                bounding_box=None,
-                country=first.get("country"),
-                source="open_meteo_geocoding",
-            )
+        om_lat = float(first["latitude"])
+        om_lon = float(first["longitude"])
+        fc = str(first.get("feature_code") or "").strip()
+        resolved_type = ph_type or (
+            "country" if fc == "PCLI" else "state" if fc.startswith("ADM1") else "island" if fc == "ISL" else "place"
+        )
+        # Only inherit Photon bbox if it actually sits near Open-Meteo's point or surrounds it
+        usable_bbox = ph_bbox if (
+            ph_bbox
+            and (ph_bbox[0] - 1.5 <= om_lat <= ph_bbox[1] + 1.5)
+            and (ph_bbox[2] - 1.5 <= om_lon <= ph_bbox[3] + 1.5)
+        ) else None
+        return GeoLocation(
+            query=query,
+            display_name=_clip(display, 300) or query,
+            latitude=om_lat,
+            longitude=om_lon,
+            bounding_box=usable_bbox,
+            country=first.get("country"),
+            place_type=resolved_type,
+            source="open_meteo_geocoding",
+        )
+
+    for feat in ph_features:
+        props = feat.get("properties") or {}
+        coords = (feat.get("geometry") or {}).get("coordinates") or []
+        if len(coords) != 2:
+            continue
+        extent = props.get("extent")
+        bbox = (
+            [float(extent[3]), float(extent[1]), float(extent[0]), float(extent[2])]
+            if isinstance(extent, list) and len(extent) == 4
+            else None
+        )
+        name = props.get("name") or props.get("city") or props.get("country") or query
+        parts = [name, props.get("state") if props.get("state") != name else None, props.get("country") if props.get("country") != name else None]
+        display = ", ".join(dict.fromkeys(str(p).strip() for p in parts if p))
+        return GeoLocation(
+            query=query,
+            display_name=_clip(display, 300) or query,
+            latitude=float(coords[1]),
+            longitude=float(coords[0]),
+            bounding_box=bbox,
+            country=props.get("country"),
+            place_type=str(props.get("osm_value") or props.get("osm_key") or "place"),
+            source="photon",
+        )
+
+    # Third fallback: Wikipedia geographical coordinates for states, regions, remote parks, mountains, beaches, islands
+    try:
+        wk_resp = await client.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={
+                "action": "query",
+                "generator": "search",
+                "gsrsearch": query,
+                "gsrlimit": 12,
+                "prop": "coordinates",
+                "colimit": 20,
+                "format": "json",
+            },
+            timeout=8.0,
+        )
+        wk_resp.raise_for_status()
+        pages = ((wk_resp.json() or {}).get("query") or {}).get("pages") or {}
+        for page in sorted(pages.values(), key=lambda p: p.get("index", 99)):
+            coords_list = page.get("coordinates") or []
+            if coords_list and "lat" in coords_list[0] and "lon" in coords_list[0]:
+                return GeoLocation(
+                    query=query,
+                    display_name=_clip(str(page.get("title") or query), 300) or query,
+                    latitude=float(coords_list[0]["lat"]),
+                    longitude=float(coords_list[0]["lon"]),
+                    bounding_box=None,
+                    country=None,
+                    place_type="landmark",
+                    source="wikipedia_geocoding",
+                )
     except (httpx.HTTPError, ValueError, KeyError) as exc:
-        logger.warning("Open-Meteo geocoding failed for '%s': %s", query[:80], exc)
+        logger.warning("Wikipedia geocode fallback failed for '%s': %s", query[:80], exc)
 
     return None
 
 
 async def suggest_destinations(query: str, *, limit: int = 6) -> list[dict[str, Any]]:
-    """Return disambiguated place suggestions for autocomplete (e.g. Mysore, Nandi Hills)."""
+    """Return disambiguated place suggestions using Photon + Open-Meteo (compliant autocomplete)."""
     clean_query = " ".join(query.strip().split())
     if len(clean_query) < 2:
         return []
@@ -279,123 +390,88 @@ async def suggest_destinations(query: str, *, limit: int = 6) -> list[dict[str, 
         )
 
     async with httpx.AsyncClient(timeout=6.0, headers=_default_headers()) as client:
-        try:
-            resp = await client.get(
-                _NOMINATIM_URL,
-                params={
-                    "q": clean_query,
-                    "format": "jsonv2",
-                    "limit": max(5, limit),
-                    "addressdetails": 1,
-                },
-            )
-            resp.raise_for_status()
-            for item in resp.json():
-                addr = item.get("address") or {}
-                short = (
-                    item.get("name")
-                    or addr.get("city")
-                    or addr.get("town")
-                    or addr.get("village")
-                    or addr.get("state_district")
-                    or clean_query
+        async def _fetch_photon():
+            try:
+                ph_resp = await client.get(
+                    _PHOTON_URL,
+                    params={"q": clean_query, "limit": max(8, limit * 2)},
                 )
-                region = addr.get("state") or addr.get("county") or addr.get("state_district")
-                country = addr.get("country")
-                bbox_raw = item.get("boundingbox")
-                bbox = (
-                    [float(x) for x in bbox_raw]
-                    if isinstance(bbox_raw, list) and len(bbox_raw) == 4
-                    else None
-                )
-                pretty = ", ".join(
-                    dict.fromkeys(
-                        str(x).strip()
-                        for x in (short, addr.get("state_district") if addr.get("state_district") != short else None, region, country)
-                        if x
-                    )
-                )
-                _add_item(
-                    short_name=str(short),
-                    display_name=pretty or _clip(item.get("display_name"), 180) or clean_query,
-                    region=str(region) if region else None,
-                    country=str(country) if country else None,
-                    place_type=str(item.get("type") or item.get("category") or "place"),
-                    lat=float(item["lat"]),
-                    lon=float(item["lon"]),
-                    bbox=bbox,
-                    importance=float(item.get("importance") or 0.3),
-                    source="nominatim",
-                )
-        except (httpx.HTTPError, ValueError, KeyError) as exc:
-            logger.warning("Nominatim suggest failed for '%s': %s", clean_query[:60], exc)
+                ph_resp.raise_for_status()
+                return (ph_resp.json() or {}).get("features") or []
+            except (httpx.HTTPError, ValueError, KeyError) as exc:
+                logger.warning("Photon suggest failed for '%s': %s", clean_query[:60], exc)
+                return []
 
-        # Query Photon for natural/tourist/park landmarks Nominatim may omit
-        try:
-            ph_resp = await client.get(
-                _PHOTON_URL,
-                params={"q": clean_query, "limit": 8},
-            )
-            ph_resp.raise_for_status()
-            for feat in ph_resp.json().get("features") or []:
-                props = feat.get("properties") or {}
-                if props.get("osm_key") in {"highway", "railway", "route"}:
-                    continue
-                coords = (feat.get("geometry") or {}).get("coordinates") or []
-                if len(coords) != 2:
-                    continue
-                short = str(props.get("name") or "").strip()
-                if not short:
-                    continue
-                region = props.get("state") or props.get("county")
-                country = props.get("country")
-                pretty = ", ".join(
-                    dict.fromkeys(str(x).strip() for x in (short, region, country) if x)
+        async def _fetch_open_meteo():
+            try:
+                om_resp = await client.get(
+                    _OPEN_METEO_GEO_URL,
+                    params={"name": clean_query, "count": max(6, limit), "language": "en", "format": "json"},
                 )
-                _add_item(
-                    short_name=short,
-                    display_name=pretty or short,
-                    region=str(region) if region else None,
-                    country=str(country) if country else None,
-                    place_type=str(props.get("osm_value") or props.get("osm_key") or "place"),
-                    lat=float(coords[1]),
-                    lon=float(coords[0]),
-                    bbox=None,
-                    importance=0.42,
-                    source="photon",
-                )
-        except (httpx.HTTPError, ValueError, KeyError) as exc:
-            logger.warning("Photon suggest failed for '%s': %s", clean_query[:60], exc)
+                om_resp.raise_for_status()
+                return (om_resp.json() or {}).get("results") or []
+            except (httpx.HTTPError, ValueError, KeyError) as exc:
+                logger.warning("Open-Meteo suggest failed for '%s': %s", clean_query[:60], exc)
+                return []
 
-        # Also query Open-Meteo Geocoding for cities/towns/hills Nominatim may rank lower
-        try:
-            om_resp = await client.get(
-                _OPEN_METEO_GEO_URL,
-                params={"name": clean_query, "count": max(5, limit), "language": "en", "format": "json"},
+        photon_feats, om_results = await asyncio.gather(_fetch_photon(), _fetch_open_meteo())
+
+        for feat in photon_feats:
+            props = feat.get("properties") or {}
+            if props.get("osm_key") in {"highway", "railway", "route"}:
+                continue
+            coords = (feat.get("geometry") or {}).get("coordinates") or []
+            if len(coords) != 2:
+                continue
+            short = str(props.get("name") or "").strip()
+            if not short:
+                continue
+            region = props.get("state") or props.get("county")
+            country = props.get("country")
+            extent = props.get("extent")
+            bbox = (
+                [float(extent[3]), float(extent[1]), float(extent[0]), float(extent[2])]
+                if isinstance(extent, list) and len(extent) == 4
+                else None
             )
-            om_resp.raise_for_status()
-            for item in om_resp.json().get("results") or []:
-                short = str(item.get("name") or clean_query)
-                region = item.get("admin1")
-                country = item.get("country")
-                pretty = ", ".join(
-                    dict.fromkeys(str(x).strip() for x in (short, region, country) if x)
-                )
-                pop = float(item.get("population") or 0)
-                _add_item(
-                    short_name=short,
-                    display_name=pretty or short,
-                    region=str(region) if region else None,
-                    country=str(country) if country else None,
-                    place_type=str(item.get("feature_code") or "place"),
-                    lat=float(item["latitude"]),
-                    lon=float(item["longitude"]),
-                    bbox=None,
-                    importance=0.45 + min(0.5, pop / 5_000_000.0),
-                    source="open_meteo",
-                )
-        except (httpx.HTTPError, ValueError, KeyError) as exc:
-            logger.warning("Open-Meteo suggest failed for '%s': %s", clean_query[:60], exc)
+            pretty = ", ".join(
+                dict.fromkeys(str(x).strip() for x in (short, region, country) if x)
+            )
+            osm_type = str(props.get("osm_value") or props.get("osm_key") or "place")
+            boost = 0.62 if osm_type in {"city", "state", "country", "town", "island"} else 0.45
+            _add_item(
+                short_name=short,
+                display_name=pretty or short,
+                region=str(region) if region else None,
+                country=str(country) if country else None,
+                place_type=osm_type,
+                lat=float(coords[1]),
+                lon=float(coords[0]),
+                bbox=bbox,
+                importance=boost,
+                source="photon",
+            )
+
+        for item in om_results:
+            short = str(item.get("name") or clean_query)
+            region = item.get("admin1")
+            country = item.get("country")
+            pretty = ", ".join(
+                dict.fromkeys(str(x).strip() for x in (short, region, country) if x)
+            )
+            pop = float(item.get("population") or 0)
+            _add_item(
+                short_name=short,
+                display_name=pretty or short,
+                region=str(region) if region else None,
+                country=str(country) if country else None,
+                place_type=str(item.get("feature_code") or "place"),
+                lat=float(item["latitude"]),
+                lon=float(item["longitude"]),
+                bbox=None,
+                importance=0.48 + min(0.5, pop / 5_000_000.0),
+                source="open_meteo",
+            )
 
     suggestions.sort(key=lambda s: s["importance"], reverse=True)
     return suggestions[:limit]
@@ -529,15 +605,15 @@ async def fetch_osm_hotels(
     hotel_type: str | None = None,
     limit: int = 12,
 ) -> list[HotelResult]:
-    """Fetch real hotels/resorts/stays in a destination using Nominatim + Photon."""
-    viewbox, photon_bbox = _build_viewbox_and_bbox(geo)
+    """Fetch real hotels/resorts/stays in a destination using Photon + Overpass (no bulk Nominatim)."""
+    _, photon_bbox = _build_viewbox_and_bbox(geo)
     normalized_type = hotel_type.strip().lower() if hotel_type else None
     search_term = normalized_type if normalized_type and normalized_type != "any" else "hotel"
 
     results: list[HotelResult] = []
     seen_names: set[str] = set()
 
-    async with httpx.AsyncClient(timeout=10.0, headers=_default_headers()) as client:
+    async with httpx.AsyncClient(timeout=12.0, headers=_default_headers()) as client:
         # 1. Photon bounded query
         try:
             photon_resp = await client.get(
@@ -579,35 +655,28 @@ async def fetch_osm_hotels(
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("Photon hotel query failed: %s", exc)
 
-        # 2. Nominatim bounded query for extra coverage & website/stars tags
-        nom_terms = [search_term] if search_term == "hotel" else [search_term, "hotel"]
-        for nom_term in nom_terms:
-            if len(results) >= limit:
-                break
+        # 2. Overpass bounded query for extra coverage & website/stars tags
+        if len(results) < limit:
             try:
-                nom_resp = await client.get(
-                    _NOMINATIM_URL,
-                    params={
-                        "q": nom_term,
-                        "format": "jsonv2",
-                        "viewbox": viewbox,
-                        "bounded": 1,
-                        "limit": min(20, limit * 2),
-                        "extratags": 1,
-                        "addressdetails": 1,
-                    },
+                ql = (
+                    f'[out:json][timeout:10];'
+                    f'nwr["tourism"~"^(hotel|resort|hostel|guest_house|motel)$"]["name"](around:15000,{geo.latitude},{geo.longitude});'
+                    f'out center tags {min(30, limit * 2)};'
                 )
-                nom_resp.raise_for_status()
-                for item in nom_resp.json():
-                    name = str(item.get("name") or "").strip()
+                ov_resp = await client.post(_OVERPASS_URL, data={"data": ql})
+                ov_resp.raise_for_status()
+                for item in (ov_resp.json() or {}).get("elements") or []:
+                    tags = item.get("tags") or {}
+                    name = str(tags.get("name:en") or tags.get("name") or "").strip()
                     if not name or _is_generic_venue_name(name):
                         continue
                     key = name.lower()
                     if key in seen_names:
                         continue
                     seen_names.add(key)
-                    extra = item.get("extratags") or {}
-                    stars_raw = extra.get("stars")
+                    lat = item.get("lat") or (item.get("center") or {}).get("lat")
+                    lon = item.get("lon") or (item.get("center") or {}).get("lon")
+                    stars_raw = tags.get("stars")
                     rating = None
                     if stars_raw:
                         try:
@@ -617,82 +686,33 @@ async def fetch_osm_hotels(
                         except ValueError:
                             pass
                     amenities = []
-                    if extra.get("internet_access") in {"wlan", "yes"}:
+                    if tags.get("internet_access") in {"wlan", "yes"}:
                         amenities.append("Wi-Fi")
-                    if extra.get("swimming_pool") == "yes":
+                    if tags.get("swimming_pool") == "yes":
                         amenities.append("Pool")
-                    if extra.get("air_conditioning") == "yes":
+                    if tags.get("air_conditioning") == "yes":
                         amenities.append("Air Conditioning")
 
                     results.append(
                         HotelResult(
-                            hotel_id=f"osm_{item.get('osm_type', 'n')}_{item.get('osm_id', len(results) + 1)}",
+                            hotel_id=f"osm_{item.get('type', 'n')}_{item.get('id', len(results) + 1)}",
                             name=_clip(name, 450) or name,
                             location=_clip(geo.display_name, 1000) or geo.query,
                             rating=rating,
                             price_per_night=None,
-                            hotel_type=str(item.get("type") or nom_term).lower(),
-                            address=_clip(item.get("display_name"), 1000),
-                            latitude=float(item["lat"]) if item.get("lat") else None,
-                            longitude=float(item["lon"]) if item.get("lon") else None,
+                            hotel_type=str(tags.get("tourism") or search_term).lower(),
+                            address=_clip(tags.get("addr:street") or tags.get("addr:city"), 1000),
+                            latitude=float(lat) if lat is not None else None,
+                            longitude=float(lon) if lon is not None else None,
                             amenities=amenities,
-                            website=_clip(extra.get("website") or extra.get("url"), 1800),
-                            source="openstreetmap_nominatim",
+                            website=_clip(tags.get("website") or tags.get("url"), 1800),
+                            source="openstreetmap_overpass",
                         )
                     )
             except (httpx.HTTPError, ValueError) as exc:
-                logger.warning("Nominatim hotel query failed: %s", exc)
+                logger.warning("Overpass hotel query failed: %s", exc)
 
     return results[:limit]
-
-
-async def _fetch_wikipedia_places(
-    client: httpx.AsyncClient,
-    geo: GeoLocation,
-    *,
-    limit: int = 8,
-) -> list[PlaceResult]:
-    """Fetch notable nearby places and extracts from Wikipedia Geosearch."""
-    resp = await client.get(
-        _WIKIPEDIA_API_URL,
-        params={
-            "action": "query",
-            "generator": "geosearch",
-            "ggscoord": f"{geo.latitude}|{geo.longitude}",
-            "ggsradius": 10000,
-            "ggslimit": limit,
-            "prop": "coordinates|extracts|info",
-            "exintro": 1,
-            "explaintext": 1,
-            "exsentences": 2,
-            "inprop": "url",
-            "format": "json",
-        },
-    )
-    resp.raise_for_status()
-    pages = (resp.json().get("query") or {}).get("pages") or {}
-    places: list[PlaceResult] = []
-    for page_id, page in pages.items():
-        title = str(page.get("title") or "").strip()
-        if not title:
-            continue
-        extract = str(page.get("extract") or "").strip()
-        coords_list = page.get("coordinates") or []
-        first_coord = coords_list[0] if isinstance(coords_list, list) and coords_list else {}
-        places.append(
-            PlaceResult(
-                place_id=f"wiki_{page_id}",
-                name=_clip(title, 450) or title,
-                category="landmark",
-                location=_clip(geo.display_name, 1000) or geo.query,
-                latitude=float(first_coord["lat"]) if "lat" in first_coord else None,
-                longitude=float(first_coord["lon"]) if "lon" in first_coord else None,
-                description=_clip(extract, 3500),
-                wikipedia_url=_clip(page.get("fullurl"), 1800),
-                source="wikipedia",
-            )
-        )
-    return places
 
 
 async def fetch_osm_visiting_places(
@@ -700,114 +720,19 @@ async def fetch_osm_visiting_places(
     *,
     category: str | None = None,
     limit: int = 12,
+    sort_by: str = "relevance",
+    radius_km: float | None = None,
+    bbox: tuple[float, float, float, float] | None = None,
 ) -> list[PlaceResult]:
-    """Fetch real visiting places and tourist attractions using Nominatim, Photon, and Wikipedia."""
-    viewbox, photon_bbox = _build_viewbox_and_bbox(geo)
-    cat_clean = category.strip().lower() if category and category.strip() else None
-
-    search_terms = (
-        [cat_clean]
-        if cat_clean
-        else ["beach", "museum", "fort", "park", "temple", "viewpoint"]
+    """Discover real attractions globally via Overpass API, Wikipedia, Wikidata & Photon."""
+    return await discover_global_places(
+        geo,
+        category=category,
+        limit=limit,
+        sort_by=sort_by,
+        radius_km=radius_km,
+        bbox=bbox,
     )
-    results: list[PlaceResult] = []
-    seen_names: set[str] = set()
-
-    async with httpx.AsyncClient(timeout=10.0, headers=_default_headers()) as client:
-        for term in search_terms[:4]:
-            if len(results) >= limit:
-                break
-            try:
-                nom_resp = await client.get(
-                    _NOMINATIM_URL,
-                    params={
-                        "q": term,
-                        "format": "jsonv2",
-                        "viewbox": viewbox,
-                        "bounded": 1,
-                        "limit": 6,
-                        "extratags": 1,
-                        "addressdetails": 1,
-                    },
-                )
-                nom_resp.raise_for_status()
-                for item in nom_resp.json():
-                    name = str(item.get("name") or "").strip()
-                    if not name or _is_generic_venue_name(name) or name.lower() in seen_names:
-                        continue
-                    seen_names.add(name.lower())
-                    extra = item.get("extratags") or {}
-                    results.append(
-                        PlaceResult(
-                            place_id=f"osm_{item.get('osm_type', 'n')}_{item.get('osm_id', len(results) + 1)}",
-                            name=_clip(name, 450) or name,
-                            category=str(item.get("type") or term).lower(),
-                            location=_clip(geo.display_name, 1000) or geo.query,
-                            address=_clip(item.get("display_name"), 1000),
-                            latitude=float(item["lat"]) if item.get("lat") else None,
-                            longitude=float(item["lon"]) if item.get("lon") else None,
-                            opening_hours=_clip(extra.get("opening_hours"), 450),
-                            wikipedia_url=(
-                                f"https://en.wikipedia.org/wiki/{extra['wikipedia'].split(':', 1)[-1].replace(' ', '_')}"
-                                if isinstance(extra.get("wikipedia"), str) and ":" in extra.get("wikipedia", "")
-                                else None
-                            ),
-                            source="openstreetmap_nominatim",
-                        )
-                    )
-            except (httpx.HTTPError, ValueError) as exc:
-                logger.warning("Nominatim place query '%s' failed: %s", term, exc)
-
-        if len(results) < limit:
-            try:
-                photon_resp = await client.get(
-                    _PHOTON_URL,
-                    params={
-                        "q": cat_clean or "museum park fort beach monument",
-                        "bbox": photon_bbox,
-                        "limit": limit,
-                    },
-                )
-                photon_resp.raise_for_status()
-                for feat in photon_resp.json().get("features", []):
-                    props = feat.get("properties") or {}
-                    coords = (feat.get("geometry") or {}).get("coordinates") or []
-                    name = str(props.get("name") or "").strip()
-                    if not name or _is_generic_venue_name(name) or name.lower() in seen_names:
-                        continue
-                    if props.get("osm_key") in {"highway", "residential"}:
-                        continue
-                    seen_names.add(name.lower())
-                    results.append(
-                        PlaceResult(
-                            place_id=f"osm_{props.get('osm_type', 'n')}_{props.get('osm_id', len(results) + 1)}",
-                            name=_clip(name, 450) or name,
-                            category=str(props.get("osm_value") or cat_clean or "attraction").lower(),
-                            location=_clip(geo.display_name, 1000) or geo.query,
-                            address=_clip(_format_photon_address(props), 1000),
-                            latitude=float(coords[1]) if len(coords) == 2 else None,
-                            longitude=float(coords[0]) if len(coords) == 2 else None,
-                            source="openstreetmap_photon",
-                        )
-                    )
-            except (httpx.HTTPError, ValueError) as exc:
-                logger.warning("Photon place query failed: %s", exc)
-
-        if len(results) < limit:
-            try:
-                wiki_places = await _fetch_wikipedia_places(
-                    client,
-                    geo,
-                    limit=max(2, limit - len(results)),
-                )
-                for wp in wiki_places:
-                    if wp.name.lower() not in seen_names:
-                        seen_names.add(wp.name.lower())
-                        results.append(wp)
-            except (httpx.HTTPError, ValueError) as exc:
-                logger.warning("Wikipedia geosearch failed: %s", exc)
-
-    return results[:limit]
 
 
 async def fetch_osm_restaurants(
@@ -816,15 +741,15 @@ async def fetch_osm_restaurants(
     cuisine: str | None = None,
     limit: int = 12,
 ) -> list[RestaurantResult]:
-    """Fetch real restaurants and cafes using Photon + Nominatim."""
-    viewbox, photon_bbox = _build_viewbox_and_bbox(geo)
+    """Fetch real restaurants and cafes using Photon + Overpass (no bulk Nominatim)."""
+    _, photon_bbox = _build_viewbox_and_bbox(geo)
     cuisine_clean = cuisine.strip().lower() if cuisine and cuisine.strip() else None
     query_str = f"{cuisine_clean} restaurant" if cuisine_clean else "restaurant"
 
     results: list[RestaurantResult] = []
     seen_names: set[str] = set()
 
-    async with httpx.AsyncClient(timeout=10.0, headers=_default_headers()) as client:
+    async with httpx.AsyncClient(timeout=12.0, headers=_default_headers()) as client:
         try:
             photon_resp = await client.get(
                 _PHOTON_URL,
@@ -861,41 +786,40 @@ async def fetch_osm_restaurants(
 
         if len(results) < limit:
             try:
-                nom_resp = await client.get(
-                    _NOMINATIM_URL,
-                    params={
-                        "q": query_str,
-                        "format": "jsonv2",
-                        "viewbox": viewbox,
-                        "bounded": 1,
-                        "limit": min(20, limit * 2),
-                        "extratags": 1,
-                        "addressdetails": 1,
-                    },
+                ql = (
+                    f'[out:json][timeout:10];'
+                    f'nwr["amenity"~"^(restaurant|cafe)$"]["name"](around:10000,{geo.latitude},{geo.longitude});'
+                    f'out center tags {min(30, limit * 2)};'
                 )
-                nom_resp.raise_for_status()
-                for item in nom_resp.json():
-                    name = str(item.get("name") or "").strip()
+                ov_resp = await client.post(_OVERPASS_URL, data={"data": ql})
+                ov_resp.raise_for_status()
+                for item in (ov_resp.json() or {}).get("elements") or []:
+                    tags = item.get("tags") or {}
+                    name = str(tags.get("name:en") or tags.get("name") or "").strip()
                     if not name or _is_generic_venue_name(name) or name.lower() in seen_names:
                         continue
+                    c_tag = str(tags.get("cuisine") or "").lower()
+                    if cuisine_clean and c_tag and cuisine_clean not in c_tag:
+                        continue
                     seen_names.add(name.lower())
-                    extra = item.get("extratags") or {}
+                    lat = item.get("lat") or (item.get("center") or {}).get("lat")
+                    lon = item.get("lon") or (item.get("center") or {}).get("lon")
                     results.append(
                         RestaurantResult(
-                            restaurant_id=f"osm_{item.get('osm_type', 'n')}_{item.get('osm_id', len(results) + 1)}",
+                            restaurant_id=f"osm_{item.get('type', 'n')}_{item.get('id', len(results) + 1)}",
                             name=_clip(name, 450) or name,
-                            cuisine=_clip(extra.get("cuisine") or cuisine_clean, 250),
-                            category=str(item.get("type") or "restaurant").lower(),
+                            cuisine=_clip(tags.get("cuisine") or cuisine_clean, 250),
+                            category=str(tags.get("amenity") or "restaurant").lower(),
                             location=_clip(geo.display_name, 1000) or geo.query,
-                            address=_clip(item.get("display_name"), 1000),
-                            latitude=float(item["lat"]) if item.get("lat") else None,
-                            longitude=float(item["lon"]) if item.get("lon") else None,
-                            opening_hours=_clip(extra.get("opening_hours"), 450),
-                            source="openstreetmap_nominatim",
+                            address=_clip(tags.get("addr:street") or tags.get("addr:city"), 1000),
+                            latitude=float(lat) if lat is not None else None,
+                            longitude=float(lon) if lon is not None else None,
+                            opening_hours=_clip(tags.get("opening_hours"), 450),
+                            source="openstreetmap_overpass",
                         )
                     )
             except (httpx.HTTPError, ValueError) as exc:
-                logger.warning("Nominatim restaurant query failed: %s", exc)
+                logger.warning("Overpass restaurant query failed: %s", exc)
 
     if not results and cuisine_clean:
         return await fetch_osm_restaurants(geo, cuisine=None, limit=limit)

@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from pymongo.database import Database
 
-from laya.db.connection import RecordNotFoundError
+from laya.db.connection import DuplicateRecordError, RecordNotFoundError
 from laya.db.operations import get_collab_trip_doc, get_trip, save_collab_trip_doc
 
 
@@ -73,6 +73,14 @@ def _require_member_role(collab: dict[str, Any], actor_user_id: str, allowed_rol
     raise PermissionError("You must be a member of this shared trip to perform this action.")
 
 
+def _finalize_collab_workspace(doc: dict[str, Any]) -> dict[str, Any]:
+    doc["split_summary"] = _compute_settlements(
+        doc.get("members") or [],
+        doc.get("group_expenses") or [],
+    )
+    return doc
+
+
 def get_or_create_collab_workspace(
     trip_id: str,
     *,
@@ -87,11 +95,7 @@ def get_or_create_collab_workspace(
 
     existing = get_collab_trip_doc(trip_id=trip_id, db=db)
     if existing:
-        existing["split_summary"] = _compute_settlements(
-            existing.get("members") or [],
-            existing.get("group_expenses") or [],
-        )
-        return existing
+        return _finalize_collab_workspace(existing)
 
     code = f"LAYA-{secrets.token_hex(3).upper()}"
     display_owner = (owner_name or str(trip["user_id"])).strip()
@@ -127,9 +131,14 @@ def get_or_create_collab_workspace(
             }
         ],
     }
-    saved = save_collab_trip_doc(trip_id, doc, db=db)
-    saved["split_summary"] = _compute_settlements(saved.get("members") or [], saved.get("group_expenses") or [])
-    return saved
+    try:
+        saved = save_collab_trip_doc(trip_id, doc, db=db)
+    except DuplicateRecordError:
+        existing_after_race = get_collab_trip_doc(trip_id=trip_id, db=db)
+        if existing_after_race is None:
+            raise
+        saved = existing_after_race
+    return _finalize_collab_workspace(saved)
 
 
 def join_collab_by_invite(
@@ -154,8 +163,7 @@ def join_collab_by_invite(
         updates.insert(0, {"id": str(uuid4())[:8], "actor": display_name, "message": f"Joined as {clean_role}.", "timestamp": _now_iso()})
         doc["updates"] = updates[:30]
         doc = save_collab_trip_doc(str(doc["trip_id"]), doc, db=db)
-    doc["split_summary"] = _compute_settlements(doc.get("members") or [], doc.get("group_expenses") or [])
-    return doc
+    return _finalize_collab_workspace(doc)
 
 
 def vote_destination_option(
@@ -197,8 +205,7 @@ def vote_destination_option(
     updates.insert(0, {"id": str(uuid4())[:8], "actor": actor_name or actor_user_id, "message": action_msg, "timestamp": _now_iso()})
     doc["updates"] = updates[:30]
     saved = save_collab_trip_doc(trip_id, doc, db=db)
-    saved["split_summary"] = _compute_settlements(saved.get("members") or [], saved.get("group_expenses") or [])
-    return saved
+    return _finalize_collab_workspace(saved)
 
 
 def suggest_collab_activity(
@@ -238,8 +245,7 @@ def suggest_collab_activity(
     updates.insert(0, {"id": str(uuid4())[:8], "actor": actor_name or actor_user_id, "message": f"Suggested Day {day_number}: {clean_title}", "timestamp": _now_iso()})
     doc["updates"] = updates[:30]
     saved = save_collab_trip_doc(trip_id, doc, db=db)
-    saved["split_summary"] = _compute_settlements(saved.get("members") or [], saved.get("group_expenses") or [])
-    return saved
+    return _finalize_collab_workspace(saved)
 
 
 def add_collab_expense(
@@ -283,5 +289,4 @@ def add_collab_expense(
     updates.insert(0, {"id": str(uuid4())[:8], "actor": actor_name or actor_user_id, "message": f"Logged shared expense '{title.strip()}' ({amt:,.0f}).", "timestamp": _now_iso()})
     doc["updates"] = updates[:30]
     saved = save_collab_trip_doc(trip_id, doc, db=db)
-    saved["split_summary"] = _compute_settlements(saved.get("members") or [], saved.get("group_expenses") or [])
-    return saved
+    return _finalize_collab_workspace(saved)

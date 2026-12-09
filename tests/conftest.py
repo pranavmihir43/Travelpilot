@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from pymongo import DESCENDING, ReturnDocument
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import DuplicateKeyError, OperationFailure
 
 import laya.db.connection as db_conn
 
@@ -85,6 +85,15 @@ class MockCollection:
         upsert: bool = False,
         return_document: ReturnDocument = ReturnDocument.BEFORE,
     ) -> dict[str, Any] | None:
+        set_doc = update.get("$set") or {}
+        set_on_insert_doc = update.get("$setOnInsert") or {}
+        for key in set_doc:
+            if key in set_on_insert_doc:
+                raise OperationFailure(
+                    f"Updating the path '{key}' would create a conflict at '{key}'",
+                    code=40,
+                )
+
         target_idx: int | None = None
         for idx, doc in enumerate(self.docs):
             if self._matches(doc, query):
@@ -97,15 +106,19 @@ class MockCollection:
             new_doc: dict[str, Any] = copy.deepcopy(query)
             new_doc.setdefault("_id", f"mock_{len(self.docs) + 1}")
             if "$setOnInsert" in update:
-                new_doc.update(copy.deepcopy(update["$setOnInsert"]))
+                new_doc.update(copy.deepcopy(set_on_insert_doc))
             if "$set" in update:
-                new_doc.update(copy.deepcopy(update["$set"]))
+                new_doc.update(copy.deepcopy(set_doc))
+            if self.unique_field and self.unique_field in new_doc:
+                val = new_doc[self.unique_field]
+                if any(existing.get(self.unique_field) == val for existing in self.docs):
+                    raise DuplicateKeyError(f"Duplicate value for {self.unique_field}")
             self.docs.append(new_doc)
             return copy.deepcopy(new_doc) if return_document == ReturnDocument.AFTER else None
 
         before = copy.deepcopy(self.docs[target_idx])
         if "$set" in update:
-            self.docs[target_idx].update(copy.deepcopy(update["$set"]))
+            self.docs[target_idx].update(copy.deepcopy(set_doc))
         after = copy.deepcopy(self.docs[target_idx])
         return after if return_document == ReturnDocument.AFTER else before
 
@@ -124,6 +137,10 @@ class MockDatabase:
             "bookings": MockCollection("bookings", unique_field="booking_id"),
             "place_searches": MockCollection("place_searches", unique_field="search_id"),
             "itineraries": MockCollection("itineraries", unique_field="trip_id"),
+            "trip_budgets": MockCollection("trip_budgets", unique_field="trip_id"),
+            "trip_packing": MockCollection("trip_packing", unique_field="trip_id"),
+            "trip_collaborations": MockCollection("trip_collaborations", unique_field="trip_id"),
+            "saved_destinations": MockCollection("saved_destinations", unique_field="saved_id"),
         }
 
     def list_collection_names(self) -> list[str]:

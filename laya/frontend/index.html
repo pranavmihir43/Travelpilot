@@ -201,6 +201,7 @@
 
         <nav class="nav-segmented" aria-label="Primary navigation">
           <button class="seg-btn is-active" data-page="guide" type="button" aria-current="page">AI Guide</button>
+          <button class="seg-btn" data-page="discover" type="button">Explore</button>
           <button class="seg-btn" data-page="dashboard" type="button">Dashboard</button>
           <button class="seg-btn" data-page="fares" type="button">Fare Search</button>
           <button class="seg-btn" data-page="intelligence" type="button">Live Info</button>
@@ -219,6 +220,7 @@
             <button id="app-menu-toggle" class="app-menu-toggle" type="button" aria-expanded="false" aria-controls="app-menu">Menu</button>
             <nav id="app-menu" class="app-menu" aria-label="Laya mobile navigation" hidden>
               <button class="seg-btn is-active" data-page="guide" type="button" aria-current="page">AI Guide</button>
+              <button class="seg-btn" data-page="discover" type="button">Explore</button>
               <button class="seg-btn" data-page="dashboard" type="button">Dashboard</button>
               <button class="seg-btn" data-page="fares" type="button">Fare Search</button>
               <button class="seg-btn" data-page="intelligence" type="button">Live Info</button>
@@ -834,6 +836,118 @@
         </div>
       </section>
 
+      <!-- PAGE: GLOBAL PLACES DISCOVERY & INTERACTIVE ROUTE MAP -->
+      <section id="page-discover" class="page-section">
+        <div class="panel-card discover-shell">
+          <div class="fares-header">
+            <div>
+              <span class="section-eyebrow">UNIVERSAL GLOBAL PLACES DISCOVERY · OVERPASS + WIKIDATA + WIKIPEDIA</span>
+              <h2>Explore Any Location Worldwide</h2>
+              <p class="muted-dark">Enter any country, state, city, small town, village, island, national park, beach, mountain, or coordinates. Powered by Overpass API, Wikipedia, Wikidata &amp; Wikimedia Commons.</p>
+            </div>
+            <div class="discover-top-actions">
+              <button id="discover-current-loc-btn" class="btn-outline-sm" type="button">📍 Use Current Location</button>
+              <button id="discover-view-toggle" class="btn-outline-sm" type="button" data-view="split">View: Map + List</button>
+            </div>
+          </div>
+
+          <form id="discover-search-form" class="discover-search-grid discover-search-grid-universal">
+            <div class="field-group discover-query-group">
+              <label for="discover-location">Any Place, Town, Village, Island, Region, or Coordinates</label>
+              <input id="discover-location" type="text" maxlength="300" placeholder="e.g., Ziro, Arunachal Pradesh · Hallstatt · Santorini · Dolomites · 26.9239, 75.8267" value="Jaipur, India" required />
+              <div id="discover-suggestions-box" class="place-suggestions-box"></div>
+            </div>
+            <div class="field-group">
+              <label for="discover-radius">Radius</label>
+              <select id="discover-radius">
+                <option value="">Auto Area</option>
+                <option value="5">Within 5 km</option>
+                <option value="15">Within 15 km</option>
+                <option value="30">Within 30 km</option>
+                <option value="50">Within 50 km</option>
+                <option value="80">Within 80 km</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="discover-sort">Sort Order</label>
+              <select id="discover-sort">
+                <option value="relevance" selected>Notable &amp; Relevant</option>
+                <option value="distance">Closest to Center</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="discover-prefs">AI Preferences (optional)</label>
+              <input id="discover-prefs" type="text" maxlength="200" placeholder="e.g., Waterfalls, Trekking" />
+            </div>
+            <div class="fare-submit-wrap discover-submit-pair">
+              <button id="discover-search-btn" class="btn-search-cta" type="submit">EXPLORE →</button>
+              <button id="discover-ai-btn" class="btn-outline-sm" type="button" title="Curate & optimize visiting order">✨ AI Route</button>
+            </div>
+          </form>
+
+          <form id="discover-ask-form" class="discover-ask-bar">
+            <input id="discover-ai-question" type="text" maxlength="400" placeholder="Ask Laya AI over real retrieved data (e.g., 'Find every waterfall around this location' or 'Find mountain trekking locations within 50 km')" />
+            <button id="discover-ask-btn" class="btn-orange-sm" type="submit">Ask AI Explorer →</button>
+          </form>
+          <div class="discover-quick-cities" style="margin-top:8px;">
+            <span class="vibe-label">Ask AI:</span>
+            <button class="vibe-chip js-discover-ask-chip" type="button" data-q="Find every waterfall around this location.">Waterfalls around here</button>
+            <button class="vibe-chip js-discover-ask-chip" type="button" data-q="Show me all historical places in this town.">Historical places</button>
+            <button class="vibe-chip js-discover-ask-chip" type="button" data-q="Find hidden beaches in this region.">Hidden beaches</button>
+            <button class="vibe-chip js-discover-ask-chip" type="button" data-q="Show restaurants and cafes near this attraction.">Restaurants &amp; cafes</button>
+            <button class="vibe-chip js-discover-ask-chip" type="button" data-q="Find mountain trekking locations within 50 km.">Trekking within 50 km</button>
+          </div>
+
+          <div class="discover-quick-cities">
+            <span class="vibe-label">Sample global locations:</span>
+            <button class="vibe-chip js-discover-city" type="button" data-loc="Hallstatt, Austria">Hallstatt (Town)</button>
+            <button class="vibe-chip js-discover-city" type="button" data-loc="Santorini, Greece">Santorini (Island)</button>
+            <button class="vibe-chip js-discover-city" type="button" data-loc="Ziro, Arunachal Pradesh">Ziro (Village)</button>
+            <button class="vibe-chip js-discover-city" type="button" data-loc="Dolomites, Italy">Dolomites (Mountains)</button>
+            <button class="vibe-chip js-discover-city" type="button" data-loc="Sikkim, India">Sikkim (Region)</button>
+            <button class="vibe-chip js-discover-city" type="button" data-loc="Reykjavik, Iceland">Reykjavik, Iceland</button>
+          </div>
+
+          <div id="discover-category-pills" class="discover-cat-pills" role="group" aria-label="Universal place categories">
+            <button class="pref-pill is-active" type="button" data-cat="all">All Places</button>
+            <button class="pref-pill" type="button" data-cat="monuments">Monuments</button>
+            <button class="pref-pill" type="button" data-cat="forts_palaces">Forts &amp; Palaces</button>
+            <button class="pref-pill" type="button" data-cat="museums">Museums</button>
+            <button class="pref-pill" type="button" data-cat="temples">Religious Sites</button>
+            <button class="pref-pill" type="button" data-cat="cultural">Cultural</button>
+            <button class="pref-pill" type="button" data-cat="mountains">Mountains</button>
+            <button class="pref-pill" type="button" data-cat="waterfalls">Waterfalls</button>
+            <button class="pref-pill" type="button" data-cat="beaches">Beaches</button>
+            <button class="pref-pill" type="button" data-cat="lakes">Lakes</button>
+            <button class="pref-pill" type="button" data-cat="rivers">Rivers</button>
+            <button class="pref-pill" type="button" data-cat="forests">Forests</button>
+            <button class="pref-pill" type="button" data-cat="national_parks">National Parks</button>
+            <button class="pref-pill" type="button" data-cat="wildlife_sanctuaries">Wildlife</button>
+            <button class="pref-pill" type="button" data-cat="viewpoints">Viewpoints</button>
+            <button class="pref-pill" type="button" data-cat="caves">Caves</button>
+            <button class="pref-pill" type="button" data-cat="islands">Islands</button>
+            <button class="pref-pill" type="button" data-cat="food_cafes">Restaurants &amp; Cafes</button>
+            <button class="pref-pill" type="button" data-cat="markets_shopping">Markets &amp; Shopping</button>
+            <button class="pref-pill" type="button" data-cat="gardens">Parks &amp; Gardens</button>
+            <button class="pref-pill" type="button" data-cat="entertainment">Entertainment</button>
+            <button class="pref-pill" type="button" data-cat="hiking_trekking">Trekking &amp; Camping</button>
+            <button class="pref-pill" type="button" data-cat="adventure">Adventure Sports</button>
+          </div>
+
+          <div id="discover-status-bar" class="discover-status-bar" aria-live="polite"></div>
+          <div id="discover-coverage-bar" class="discover-coverage-bar" aria-live="polite" hidden></div>
+          <div id="discover-ai-curation" class="discover-ai-curation" hidden></div>
+
+          <div id="discover-stage" class="discover-stage" data-view="split">
+            <div id="discover-map-wrap" class="discover-map-wrap"></div>
+            <div id="discover-list-wrap" class="discover-list-wrap">
+              <div id="discover-results-grid" class="discover-results-grid"></div>
+              <div id="discover-pagination" class="discover-pagination"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- PAGE: PERSONALIZED TRAVEL DASHBOARD & PHOTO DISCOVERY -->
       <section id="page-dashboard" class="page-section">
         <div id="dashboard-overview-container" class="dashboard-stack">
@@ -993,8 +1107,9 @@
   <script src="/static/vendor/gsap.min.js"></script>
   <script src="/static/js/intro3d.js?v=20261208-dark-nature-v1"></script>
   <script src="/static/js/travelMap3d.js?v=20261208-dark-nature-v1"></script>
+  <script src="/static/js/discoveryMap.js?v=20261209-global-v1"></script>
   <script src="/static/js/editorialMotion.js?v=20261208-dark-nature-v1"></script>
-  <script src="/static/js/api.js?v=20261208-dark-nature-v1"></script>
-  <script src="/static/js/app.js?v=20261208-dark-nature-v1"></script>
+  <script src="/static/js/api.js?v=20261209-global-v1"></script>
+  <script src="/static/js/app.js?v=20261209-global-v1"></script>
 </body>
 </html>
