@@ -940,6 +940,16 @@ async def evaluate_trip_feasibility(
         "travel_style": clean_style,
         "preferred_transport": clean_transport,
         "route_distance_km": route_km,
+        "origin_coords": {
+            "latitude": float(geo_origin.latitude),
+            "longitude": float(geo_origin.longitude),
+            "display_name": geo_origin.display_name,
+        },
+        "destination_coords": {
+            "latitude": float(geo_dest.latitude),
+            "longitude": float(geo_dest.longitude),
+            "display_name": geo_dest.display_name,
+        },
         "outcome": outcome,
         "status_label": status_label,
         "headline": headline,

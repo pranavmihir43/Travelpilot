@@ -58,7 +58,17 @@ body {
   background: var(--cream);
   color: var(--charcoal);
   line-height: 1.5;
+  max-inline-size: 100%;
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
+}
+
+img,
+picture,
+video,
+canvas {
+  max-inline-size: 100%;
+  block-size: auto;
 }
 
 h1, h2, h3, h4 {
@@ -2791,13 +2801,13 @@ body:has(#page-guide.voice-home.is-active) .voice-feedback-row {
 .trips-cards-grid,
 .history-cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
   gap: 14px;
 }
 
 .trips-layout {
   display: grid;
-  grid-template-columns: minmax(300px, 370px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 370px) minmax(0, 1fr);
   gap: 22px;
   align-items: start;
 }
@@ -3030,6 +3040,18 @@ body:has(#page-guide.voice-home.is-active) .voice-feedback-row {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
+}
+
+@media (max-width: 980px) {
+  .dest-cards-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .dest-cards-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .dest-card {
@@ -3418,7 +3440,7 @@ body:has(#page-guide.voice-home.is-active) .voice-feedback-row {
   margin: 18px 0 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
 }
 
@@ -4052,7 +4074,7 @@ body:has(#page-guide.voice-home.is-active) .voice-feedback-row {
 
 .gems-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
   gap: 12px;
   margin-top: 12px;
 }
@@ -4109,7 +4131,7 @@ body:has(#page-guide.voice-home.is-active) .voice-feedback-row {
 
 .intel-cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
   gap: 12px;
   margin-top: 12px;
 }
@@ -4189,7 +4211,7 @@ body:has(#page-guide.voice-home.is-active) .voice-feedback-row {
 
 .packing-cat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
   gap: 12px;
   margin-top: 12px;
 }
@@ -4250,7 +4272,7 @@ body:has(#page-guide.voice-home.is-active) .voice-feedback-row {
 
 .collab-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   gap: 14px;
   margin-top: 12px;
 }

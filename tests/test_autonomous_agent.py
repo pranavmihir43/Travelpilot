@@ -534,3 +534,41 @@ def test_live_amadeus_fare_selection_when_provider_available(
     assert "IndiGo" in tr["provider"]
     assert tr["price_source"] == "live"
     assert tr["price_inr"] == 12400  # 6200 outbound + 6200 return
+
+
+def test_command_center_corridor_daily_stats_and_maplibre_markup(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _mock_autonomous_providers(monkeypatch)
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "LAYA — INTELLIGENT TRAVEL COMMAND CENTER" in home.text
+    assert "maplibre-gl" in home.text
+    assert "INTERACTIVE 3D ROUTE GLOBE" not in home.text
+
+    res = client.post(
+        "/api/agent/plan",
+        json={
+            "place_query": "Sikkim",
+            "origin": "Bengaluru",
+            "travel_category": "domestic",
+            "start_date": _next_monday().isoformat(),
+            "duration_days": 3,
+            "total_budget": 35000,
+            "currency": "INR",
+            "travellers": 1,
+            "preferred_transport": "flights",
+            "user_id": "cmd_user",
+        },
+    ).json()
+    assert res["itinerary_generated"] is True
+    assert res["origin_coords"]["latitude"] == pytest.approx(12.9716, abs=0.01)
+    assert res["destination_coords"]["latitude"] == pytest.approx(27.3389, abs=0.01)
+    cmd = res["command_center"]
+    assert cmd["intercity_route"]["origin_name"] == "Bengaluru"
+    assert cmd["intercity_route"]["destination_name"] == "Sikkim"
+    assert cmd["intercity_route"]["distance_km"] > 1500
+    assert len(cmd["intercity_route"]["points"]) >= 2
+    assert len(cmd["daily_stats"]) == 3
+    assert any(wp.get("estimated_cost") is not None or wp.get("selection_reason") for wp in res["map_waypoints"])

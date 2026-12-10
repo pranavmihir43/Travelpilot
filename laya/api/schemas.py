@@ -110,6 +110,32 @@ class VoiceCommandRequest(BaseModel):
     context: dict[str, Any] = Field(default_factory=dict)
 
 
+class VoiceCommandExecuteRequest(BaseModel):
+    """Structured voice command + session context for end-to-end backend execution."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    message: str = Field(..., min_length=1, max_length=4000)
+    language: str = Field(default="en-IN", max_length=20)
+    preferred_language: str | None = Field(default=None, max_length=20)
+    auto_detect: bool = True
+    context: dict[str, Any] = Field(default_factory=dict)
+    user_id: str | None = Field(default=None, max_length=128)
+    user_name: str | None = Field(default=None, max_length=150)
+    gender: str | None = Field(default=None, max_length=32)
+
+
+class TextToSpeechRequest(BaseModel):
+    """Cloud female text-to-speech synthesis request (with honest browser fallback)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(..., min_length=1, max_length=3000)
+    language: str = Field(default="en-IN", max_length=20)
+    speed: float = Field(default=1.0, ge=0.6, le=1.6)
+    voice_preference: str | None = Field(default=None, max_length=120)
+
+
 class ApiErrorResponse(BaseModel):
     """Standard credential-safe JSON error payload."""
 

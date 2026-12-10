@@ -45,15 +45,33 @@
     displayCurrency: "USD",
     trips: [],
     chatHistory: [],
-    voiceEnabled: false,
-    voiceAvailable: null,
+    voiceEnabled: true,
+    voiceMuted: false,
+    voiceAvailable: true,
     voiceUnavailableMessage: "",
     recognition: null,
     voiceSessionActive: false,
     voiceProcessing: false,
+    voiceIsSpeaking: false,
     voiceTripDraft: {},
     voiceConversation: [],
     speechSequence: 0,
+    voiceLastSpokenText: "",
+    voiceLastSpokenAt: 0,
+    voiceMicStream: null,
+    voiceAudioCtx: null,
+    voiceWaveRaf: 0,
+    voiceAudioEl: null,
+    voiceLanguages: [],
+    cloudTtsStatus: { cloud_tts_configured: false, cloud_tts_provider: "none" },
+    voicePrefs: {
+      lang: "en-IN",
+      micLang: "auto",
+      autoDetect: true,
+      voiceName: "auto",
+      speed: 1.0,
+      muted: false,
+    },
     discoverCategory: "all",
     discoverPage: 1,
     discoverLat: null,
@@ -97,46 +115,492 @@
     }, 3800);
   }
 
+  const VOICE_PREFS_STORAGE_KEY = "laya_voice_prefs_v1";
+
+  const KNOWN_FEMALE_VOICE_MARKERS = [
+    "female", "woman", "girl", "neerja", "swara", "स्वरा", "sapna", "ಸಪ್ನಾ",
+    "pallavi", "பல்லவி", "saranya", "சரண்யா", "kani", "கனி", "venba", "வெண்பா",
+    "shruti", "శ్రుతి", "tanvi", "dhwani", "kavya", "vani", "kalpana", "heera", "lekha",
+    "veena", "raveena", "aditi", "kajal", "nida", "dalia", "aria", "jenny", "zira", "sara",
+    "ava", "emma", "michelle", "libby", "sonia", "maisie", "natasha", "clara", "helena",
+    "elena", "denise", "eloise", "vivienne", "charline", "sylvie", "ariane", "katja", "hedda",
+    "amala", "elsa", "isabella", "elvira", "laura", "lucia", "sabina", "ximena", "paloma",
+    "salome", "maría", "catalina", "sofia", "camila", "nanami", "七海", "ayumi", "haruka",
+    "sayaka", "sunhi", "xiaoxiao", "xiaoyi", "yaoyao", "huihui", "hanhan", "yating",
+    "zariyah", "زارية", "salma", "سلمى", "فاطمة", "ليلى", "نورا", "مريم", "أمينة", "أمل",
+    "سناء", "إيمان", "منى", "عائشة", "ريم", "أماني", "رنا",
+    "hana", "samantha", "victoria", "karen", "moira", "tessa", "monica", "paulina", "amelie",
+    "anna", "kyoko", "yuna", "ting-ting", "tingting", "mei-jia", "sin-ji", "nova", "shimmer",
+    "google हिन्दी", "google us english",
+  ];
+
+  const KNOWN_MALE_VOICE_MARKERS = [
+    "male", "prabhat", "madhur", "मधुर", "valluvar", "வள்ளுவர்", "குமார்", "சூர்யா", "அன்பு",
+    "mohan", "మోహన్", "gagan", "ಗಗನ್", "david", "mark", "guy", "andrew", "brian",
+    "christopher", "eric", "roger", "steffan", "ryan", "thomas", "liam", "william", "connor",
+    "luke", "mitchell", "wayne", "james", "sam", "conrad", "killian", "alvaro", "álvaro",
+    "jorge", "tomas", "marcelo", "lorenzo", "gonzalo", "juan", "emilio", "luis", "rodrigo",
+    "henri", "rémy", "gerard", "jean", "antoine", "thierry", "fabrice", "keita", "圭太",
+    "hyunsu", "yunxi", "yunjian", "hamed", "حامد", "شاكر", "حمدان", "عبدالله", "علي", "باسل",
+    "باسل", "فهد", "رامي", "أحمد", "جمال", "معاذ", "ليث", "هادي", "صالح",
+    "alex", "daniel", "rishi", "oliver", "arthur",
+  ];
+
+  function loadVoicePrefs() {
+    try {
+      const raw = window.localStorage?.getItem(VOICE_PREFS_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        state.voicePrefs = { ...state.voicePrefs, ...parsed };
+        state.voiceMuted = Boolean(state.voicePrefs.muted);
+        state.voiceEnabled = !state.voiceMuted;
+      }
+    } catch (_e) {}
+  }
+
+  function saveVoicePrefs() {
+    try {
+      window.localStorage?.setItem(VOICE_PREFS_STORAGE_KEY, JSON.stringify({
+        ...state.voicePrefs,
+        muted: Boolean(state.voiceMuted),
+      }));
+    } catch (_e) {}
+  }
+
+  function inspectVoiceGender(voice) {
+    if (!voice) return "unknown";
+    if (typeof voice.gender === "string") {
+      const g = voice.gender.toLowerCase();
+      if (g === "female" || g === "male") return g;
+    }
+    const name = String(voice.name || "").toLowerCase();
+    // Exclude substring overlap like "female" containing "male" by checking female first
+    if (KNOWN_FEMALE_VOICE_MARKERS.some((marker) => name.includes(marker))) return "female";
+    if (
+      KNOWN_MALE_VOICE_MARKERS.some((marker) => {
+        const m = marker.toLowerCase();
+        return /^[a-z0-9 _-]+$/i.test(m)
+          ? new RegExp(`\\b${m}\\b`, "i").test(name)
+          : name.includes(m);
+      })
+    ) {
+      return "male";
+    }
+    return "unknown";
+  }
+
   function setVoiceStatus(message) {
     const status = $("voice-status");
     if (status) status.textContent = message;
   }
 
-  function speakGuideReply(text) {
+  function setVoiceUiState(mode) {
+    const pill = $("voice-state-pill");
+    const wave = $("voice-waveform-bars");
+    const stopListenBtn = $("voice-stop-listen-btn");
+    const stopSpeakBtn = $("voice-stop-speak-btn");
+    const settingsStopBtn = $("voice-settings-stop-btn");
+    if (pill) {
+      pill.classList.remove("is-listening", "is-thinking", "is-speaking");
+      if (mode === "listening") {
+        pill.textContent = "Listening";
+        pill.classList.add("is-listening");
+      } else if (mode === "thinking") {
+        pill.textContent = "Processing";
+        pill.classList.add("is-thinking");
+      } else if (mode === "speaking") {
+        pill.textContent = "Speaking";
+        pill.classList.add("is-speaking");
+      } else if (mode === "paused") {
+        pill.textContent = "Paused";
+      } else {
+        pill.textContent = "Ready";
+      }
+    }
+    if (wave) {
+      wave.classList.toggle("is-active", mode === "listening" || mode === "speaking");
+    }
+    if (stopListenBtn) stopListenBtn.hidden = !state.voiceSessionActive;
+    const isSpeakingNow =
+      mode === "speaking" ||
+      state.voiceIsSpeaking ||
+      Boolean(window.speechSynthesis && window.speechSynthesis.speaking);
+    if (stopSpeakBtn) stopSpeakBtn.hidden = !isSpeakingNow;
+    if (settingsStopBtn) settingsStopBtn.hidden = !isSpeakingNow;
+  }
+
+  function renderVoiceHistory() {
+    const drawer = $("voice-console-drawer");
+    const list = $("voice-history-list");
+    if (!drawer || !list) return;
+    if (!state.voiceConversation.length) {
+      list.innerHTML = "";
+      return;
+    }
+    drawer.hidden = false;
+    list.innerHTML = state.voiceConversation
+      .map((turn) => {
+        const isUser = turn.role === "user";
+        const badge = turn.action ? ` · ${escapeHtml(turn.action)}` : "";
+        return `
+          <div class="voice-history-item ${isUser ? "is-user" : "is-assistant"}">
+            <div class="voice-history-meta">${isUser ? "You" : "Laya AI"}${badge}</div>
+            <div>${escapeHtml(turn.content)}</div>
+          </div>
+        `;
+      })
+      .join("");
+    list.scrollTop = list.scrollHeight;
+  }
+
+  function stopMicWaveform() {
+    if (state.voiceWaveRaf) {
+      window.cancelAnimationFrame(state.voiceWaveRaf);
+      state.voiceWaveRaf = 0;
+    }
+    if (state.voiceMicStream) {
+      try {
+        state.voiceMicStream.getTracks().forEach((t) => t.stop());
+      } catch (_e) {}
+      state.voiceMicStream = null;
+    }
+    if (state.voiceAudioCtx) {
+      try {
+        state.voiceAudioCtx.close();
+      } catch (_e) {}
+      state.voiceAudioCtx = null;
+    }
+    document.querySelectorAll("#voice-waveform-bars span").forEach((bar) => {
+      bar.style.height = "";
+    });
+  }
+
+  async function startMicWaveform() {
+    if (state.voiceMicStream || !navigator.mediaDevices?.getUserMedia) return true;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      state.voiceMicStream = stream;
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        const src = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 32;
+        src.connect(analyser);
+        state.voiceAudioCtx = ctx;
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        const bars = Array.from(document.querySelectorAll("#voice-waveform-bars span"));
+        const tick = () => {
+          if (!state.voiceSessionActive) return;
+          analyser.getByteFrequencyData(data);
+          bars.forEach((bar, i) => {
+            const amp = data[i % data.length] || 0;
+            bar.style.height = `${Math.max(4, Math.min(18, Math.round(4 + (amp / 255) * 14)))}px`;
+          });
+          state.voiceWaveRaf = window.requestAnimationFrame(tick);
+        };
+        tick();
+      }
+      return true;
+    } catch (err) {
+      const name = String(err?.name || "");
+      if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+        setVoiceStatus("Microphone permission was denied. Allow microphone access in your browser site settings, or type a command below.");
+        const fb = $("voice-fallback-form");
+        if (fb) fb.hidden = false;
+        const dr = $("voice-console-drawer");
+        if (dr) dr.hidden = false;
+        return false;
+      }
+      if (name === "NotFoundError") {
+        setVoiceStatus("No microphone was detected on this device. You can type a command below.");
+        const fb = $("voice-fallback-form");
+        if (fb) fb.hidden = false;
+        const dr = $("voice-console-drawer");
+        if (dr) dr.hidden = false;
+        return false;
+      }
+      // Continue cleanly to SpeechRecognition if AudioContext blocked
+      return true;
+    }
+  }
+
+  function stopSpeakingNow() {
+    state.speechSequence += 1;
+    state.voiceIsSpeaking = false;
+    if (state.voiceAudioEl) {
+      try {
+        state.voiceAudioEl.pause();
+        state.voiceAudioEl.currentTime = 0;
+      } catch (_e) {}
+      state.voiceAudioEl = null;
+    }
+    if (window.speechSynthesis) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (_e) {}
+    }
+    const stopSpeakBtn = $("voice-stop-speak-btn");
+    if (stopSpeakBtn) stopSpeakBtn.hidden = true;
+    const settingsStopBtn = $("voice-settings-stop-btn");
+    if (settingsStopBtn) settingsStopBtn.hidden = true;
+    setVoiceUiState(state.voiceSessionActive ? "listening" : "ready");
+    if (state.voiceSessionActive && !state.recognition && !state.voiceProcessing) {
+      window.setTimeout(() => startVoiceInput("assistant"), 300);
+    }
+  }
+
+  function pickBestFemaleVoice(langCode, manualVoiceName = "auto") {
+    if (!window.speechSynthesis || typeof window.speechSynthesis.getVoices !== "function") {
+      return { voice: null, femaleAvailable: false, gender: "unavailable", languageVoices: [] };
+    }
+    const voices = window.speechSynthesis.getVoices() || [];
+    const target = String(langCode || "en-IN").toLowerCase();
+    const base = target.split("-")[0];
+    const matching = voices.filter((v) => {
+      const vl = String(v.lang || "").toLowerCase();
+      return vl === target || vl.startsWith(`${base}-`) || vl === base;
+    });
+    const sorted = [...matching].sort((a, b) => {
+      const ga = inspectVoiceGender(a);
+      const gb = inspectVoiceGender(b);
+      const score = (v, g) => (g === "female" ? 0 : g === "unknown" ? 1 : 2) + (String(v.lang).toLowerCase() === target ? 0 : 0.2);
+      return score(a, ga) - score(b, gb);
+    });
+
+    if (manualVoiceName && manualVoiceName !== "auto") {
+      const explicit = voices.find((v) => v.name === manualVoiceName);
+      if (explicit) {
+        const g = inspectVoiceGender(explicit);
+        return { voice: explicit, femaleAvailable: g === "female", gender: g, languageVoices: sorted };
+      }
+    }
+
+    const bestFemale = sorted.find((v) => inspectVoiceGender(v) === "female") || null;
+    if (bestFemale) {
+      return { voice: bestFemale, femaleAvailable: true, gender: "female", languageVoices: sorted };
+    }
+    const fallbackMatch = sorted[0] || null;
+    return {
+      voice: fallbackMatch,
+      femaleAvailable: false,
+      gender: fallbackMatch ? inspectVoiceGender(fallbackMatch) : "none",
+      languageVoices: sorted,
+    };
+  }
+
+  function refreshVoiceCapabilitiesUI() {
+    const langCode = $("voice-language")?.value || state.voicePrefs.lang || "en-IN";
+    const voiceSel = $("voice-select-voice");
+    const genderStatus = $("voice-gender-status");
+    const supportBadge = $("voice-lang-support-badge");
+    const speedSlider = $("voice-speed-slider");
+    const speedVal = $("voice-speed-value");
+    const autoToggle = $("voice-autodetect-toggle");
+    const autoLabel = $("voice-autodetect-label");
+    const muteBtn = $("voice-mute-btn");
+
+    if (speedSlider) speedSlider.value = String(state.voicePrefs.speed || 1.0);
+    if (speedVal) speedVal.textContent = `${Number(state.voicePrefs.speed || 1.0).toFixed(2)}x`;
+    if (autoToggle) autoToggle.checked = Boolean(state.voicePrefs.autoDetect);
+    if (autoLabel) autoLabel.textContent = state.voicePrefs.autoDetect ? "ON" : "OFF";
+    if (muteBtn) {
+      muteBtn.setAttribute("aria-pressed", String(state.voiceMuted));
+      muteBtn.textContent = state.voiceMuted ? "🔇 Muted" : "🔊 Voice On";
+    }
+
+    const picked = pickBestFemaleVoice(langCode, state.voicePrefs.voiceName);
+    const cloudAvailable = Boolean(state.cloudTtsStatus?.cloud_tts_configured);
+    const cloudProviderName = state.cloudTtsStatus?.cloud_tts_provider || "Cloud Neural Female";
+
+    if (voiceSel) {
+      const allVoices = window.speechSynthesis?.getVoices?.() || [];
+      const langVoices = picked.languageVoices.length ? picked.languageVoices : allVoices;
+      const opts = [`<option value="auto">Auto · Best Female Voice</option>`];
+      if (cloudAvailable) {
+        opts.push(`<option value="cloud:female">Cloud Neural Female (${escapeHtml(cloudProviderName)})</option>`);
+      }
+      langVoices.slice(0, 30).forEach((v) => {
+        const g = inspectVoiceGender(v);
+        const tag = g === "female" ? "Female" : g === "male" ? "Male — fallback" : "Unverified gender";
+        opts.push(`<option value="${escapeHtml(v.name)}">${escapeHtml(v.name)} (${escapeHtml(v.lang)} · ${tag})</option>`);
+      });
+      voiceSel.innerHTML = opts.join("");
+      const exists = Array.from(voiceSel.options).some((o) => o.value === state.voicePrefs.voiceName);
+      voiceSel.value = exists ? state.voicePrefs.voiceName : "auto";
+    }
+
+    if (genderStatus) {
+      if (cloudAvailable && state.voicePrefs.voiceName === "cloud:female") {
+        genderStatus.textContent = `Cloud Female (${cloudProviderName})`;
+      } else if (picked.femaleAvailable && picked.voice) {
+        genderStatus.textContent = `Active: ${picked.voice.name} (Female)`;
+      } else if (cloudAvailable) {
+        genderStatus.textContent = `Cloud Female Neural Voice Ready (${cloudProviderName})`;
+      } else if (picked.voice) {
+        genderStatus.textContent = `No female voice on device for ${langCode} — fallback: ${picked.voice.name} (${picked.gender})`;
+      } else {
+        genderStatus.textContent = `No local TTS voice installed for ${langCode}`;
+      }
+    }
+
+    if (supportBadge) {
+      const langMeta = (state.voiceLanguages || []).find((l) => l.code === langCode);
+      const hasStt = Boolean(window.SpeechRecognition || window.webkitSpeechRecognition) && (!langMeta || langMeta.stt_available !== false);
+      const hasAi = Boolean(langMeta ? langMeta.ai_understanding_available : true);
+      const hasFemaleTts = picked.femaleAvailable || Boolean(langMeta?.cloud_female_tts_ready) || cloudAvailable;
+      const fullReady = hasStt && hasAi && hasFemaleTts;
+      supportBadge.classList.toggle("is-limited", !fullReady);
+      const sttText = hasStt ? "Speech Recognition Ready" : "Speech Recognition Limited";
+      const aiText =
+        langMeta?.ai_source === "openai_cloud"
+          ? "OpenAI Multilingual NLU"
+          : langMeta?.ai_source === "native_multilingual_nlu"
+            ? "Verified Native + AI NLU"
+            : "Local AI / Fallback NLU";
+      const ttsText = hasFemaleTts ? "Female Voice Verified" : "No Female Device Voice (Needs Cloud Key / Device Pack)";
+      supportBadge.innerHTML = `<strong>${fullReady ? "Full Support" : "Partial Support"}</strong> · ${escapeHtml(sttText)} · ${escapeHtml(aiText)} · ${escapeHtml(ttsText)}`;
+    }
+  }
+
+  async function populateVoiceLanguageCatalog() {
+    const langSel = $("voice-language");
+    const micSel = $("voice-mic-language");
+    try {
+      const data = await API.getVoiceLanguages();
+      state.voiceLanguages = data.languages || [];
+      state.cloudTtsStatus = data.providers || { cloud_tts_configured: false, cloud_tts_provider: "none" };
+      const indian = state.voiceLanguages.filter((l) => l.region === "india");
+      const intl = state.voiceLanguages.filter((l) => l.region !== "india");
+      const buildOptions = (list) =>
+        list
+          .map((l) => `<option value="${escapeHtml(l.code)}">${escapeHtml(l.name)} (${escapeHtml(l.native_name)})</option>`)
+          .join("");
+      const groupedHtml = `
+        <optgroup label="Indian Languages (${indian.length})">${buildOptions(indian)}</optgroup>
+        <optgroup label="International Languages (${intl.length})">${buildOptions(intl)}</optgroup>
+      `;
+      if (langSel) {
+        langSel.innerHTML = groupedHtml;
+        if (state.voicePrefs.lang && Array.from(langSel.options).some((o) => o.value === state.voicePrefs.lang)) {
+          langSel.value = state.voicePrefs.lang;
+        }
+      }
+      if (micSel) {
+        micSel.innerHTML = `<option value="auto">Match Conversation Language</option>${groupedHtml}`;
+        if (state.voicePrefs.micLang && Array.from(micSel.options).some((o) => o.value === state.voicePrefs.micLang)) {
+          micSel.value = state.voicePrefs.micLang;
+        }
+      }
+    } catch (_e) {
+      // Keep default HTML options cleanly
+    }
+    refreshVoiceCapabilitiesUI();
+  }
+
+  async function speakGuideReply(text, actionLabel = null, overrideLang = null) {
     if (!text) return false;
-    if (state.voiceSessionActive) {
-      state.voiceConversation.push({ role: "assistant", content: String(text).replace(/\*\*/g, "") });
-      state.voiceConversation = state.voiceConversation.slice(-12);
-    }
+    const cleanText = String(text).replace(/\*\*/g, "").trim();
+    if (!cleanText) return false;
+
+    state.voiceConversation.push({ role: "assistant", content: cleanText, action: actionLabel });
+    state.voiceConversation = state.voiceConversation.slice(-14);
+    renderVoiceHistory();
+
     const transcript = $("voice-transcript");
-    if (state.voiceSessionActive && transcript) {
-      transcript.textContent = `${transcript.textContent}\nLaya: ${String(text).replace(/\*\*/g, "")}`.trim();
+    if (transcript) {
+      transcript.textContent = `Laya: ${cleanText}`;
     }
-    if (!state.voiceEnabled || !window.speechSynthesis) {
+
+    if (state.voiceMuted || !state.voiceEnabled) {
       state.voiceProcessing = false;
-      if (state.voiceSessionActive) window.setTimeout(() => startVoiceInput("assistant"), 350);
+      setVoiceUiState(state.voiceSessionActive ? "listening" : "ready");
+      if (state.voiceSessionActive && !state.recognition) window.setTimeout(() => startVoiceInput("assistant"), 350);
       return false;
     }
+
+    // Prevent speaking exact duplicate text twice in quick succession
+    const now = Date.now();
+    if (cleanText === state.voiceLastSpokenText && now - state.voiceLastSpokenAt < 3500) {
+      state.voiceProcessing = false;
+      setVoiceUiState(state.voiceSessionActive ? "listening" : "ready");
+      return false;
+    }
+    state.voiceLastSpokenText = cleanText;
+    state.voiceLastSpokenAt = now;
+
     const sequence = ++state.speechSequence;
+    const chosenLang = overrideLang || $("voice-language")?.value || state.voicePrefs.lang || "en-IN";
+    const speakRate = Number(state.voicePrefs.speed || 1.0);
     state.voiceProcessing = true;
-    if (state.recognition) state.recognition.stop();
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(String(text).replace(/\*\*/g, ""));
-    utterance.lang = $("voice-language")?.value || "en-IN";
-    setVoiceStatus("Laya is replying...");
-    utterance.onend = () => {
-      if (sequence === state.speechSequence && state.voiceSessionActive) {
-        state.voiceProcessing = false;
-        setVoiceStatus("Listening for your reply...");
-        if (!state.recognition) window.setTimeout(() => startVoiceInput("assistant"), 350);
+    state.voiceIsSpeaking = true;
+    if (state.recognition) {
+      try { state.recognition.stop(); } catch (_e) {}
+    }
+    if (state.voiceAudioEl) {
+      try { state.voiceAudioEl.pause(); } catch (_e) {}
+      state.voiceAudioEl = null;
+    }
+    try { window.speechSynthesis?.cancel(); } catch (_e) {}
+
+    const finishSpeech = () => {
+      if (sequence !== state.speechSequence) return;
+      state.voiceProcessing = false;
+      state.voiceIsSpeaking = false;
+      state.voiceAudioEl = null;
+      setVoiceUiState(state.voiceSessionActive ? "listening" : "ready");
+      setVoiceStatus(state.voiceSessionActive ? "Listening for your next command..." : "Tap the microphone to speak with Laya.");
+      if (state.voiceSessionActive && !state.recognition) {
+        window.setTimeout(() => startVoiceInput("assistant"), 350);
       }
     };
-    utterance.onerror = () => {
-      if (sequence === state.speechSequence && state.voiceSessionActive) {
-        state.voiceProcessing = false;
-        if (!state.recognition) window.setTimeout(() => startVoiceInput("assistant"), 500);
+
+    const picked = pickBestFemaleVoice(chosenLang, state.voicePrefs.voiceName);
+    const shouldTryCloud =
+      Boolean(state.cloudTtsStatus?.cloud_tts_configured) &&
+      (state.voicePrefs.voiceName === "cloud:female" || !picked.femaleAvailable);
+
+    if (shouldTryCloud) {
+      try {
+        setVoiceStatus("Laya (Cloud Female Voice) is speaking...");
+        setVoiceUiState("speaking");
+        const ttsRes = await API.synthesizeVoiceTTS({
+          text: cleanText,
+          language: chosenLang,
+          speed: speakRate,
+          voice_preference: state.voicePrefs.voiceName,
+        });
+        if (sequence !== state.speechSequence) return false;
+        if (ttsRes?.available && ttsRes.audio_base64) {
+          const audio = new Audio(`data:${ttsRes.mime_type || "audio/mpeg"};base64,${ttsRes.audio_base64}`);
+          audio.playbackRate = speakRate;
+          state.voiceAudioEl = audio;
+          audio.onended = finishSpeech;
+          audio.onerror = finishSpeech;
+          await audio.play();
+          return true;
+        }
+      } catch (_err) {
+        // Fall back smoothly to SpeechSynthesis below
       }
-    };
+    }
+
+    if (!window.speechSynthesis) {
+      finishSpeech();
+      return false;
+    }
+
+    const utterance = new SpeechSynthesisUtterance(cleanText);
+    utterance.lang = chosenLang;
+    utterance.rate = speakRate;
+    utterance.pitch = 1.04;
+    if (picked.voice) utterance.voice = picked.voice;
+
+    setVoiceStatus(picked.femaleAvailable ? "Laya is speaking..." : `Speaking (${chosenLang})...`);
+    setVoiceUiState("speaking");
+    utterance.onend = finishSpeech;
+    utterance.onerror = finishSpeech;
     window.speechSynthesis.speak(utterance);
     return true;
   }
@@ -144,21 +608,35 @@
   function startVoiceInput(target) {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      setVoiceStatus("Voice input is not supported in this browser. Try Chrome or Edge, or type your request.");
+      setVoiceStatus("Speech recognition is not supported in this browser (try Chrome, Edge, or Android Chrome), or type a command below.");
+      const fb = $("voice-fallback-form");
+      if (fb) fb.hidden = false;
+      const dr = $("voice-console-drawer");
+      if (dr) dr.hidden = false;
       return;
     }
-    if (state.recognition || !state.voiceSessionActive) {
-      if (state.recognition) setVoiceStatus("Already listening. Finish speaking or wait for the microphone to close.");
+    if (!window.isSecureContext) {
+      setVoiceStatus("Browser microphone access requires HTTPS or localhost. Use a secure URL or type your command below.");
+      const fb = $("voice-fallback-form");
+      if (fb) fb.hidden = false;
+      const dr = $("voice-console-drawer");
+      if (dr) dr.hidden = false;
+      return;
+    }
+    if (state.recognition || !state.voiceSessionActive || state.voiceIsSpeaking) {
       return;
     }
     const recognition = new SpeechRecognition();
     state.recognition = recognition;
-    recognition.lang = $("voice-language")?.value || "en-IN";
+    const micPref = $("voice-mic-language")?.value || state.voicePrefs.micLang || "auto";
+    const convLang = $("voice-language")?.value || state.voicePrefs.lang || "en-IN";
+    recognition.lang = micPref === "auto" ? convLang : micPref;
     recognition.interimResults = true;
     recognition.continuous = false;
     recognition.maxAlternatives = 1;
     recognition.onstart = () => {
-      setVoiceStatus("Listening. Speak naturally; tap the mic again to end the conversation.");
+      setVoiceStatus(`Listening (${recognition.lang})... speak naturally in your preferred language.`);
+      setVoiceUiState("listening");
       $("main-voice-btn")?.classList.add("is-listening");
       const label = $("main-voice-btn")?.querySelector(".main-voice-label");
       if (label) label.textContent = "Listening…";
@@ -177,251 +655,259 @@
         const cleaned = finalText.trim();
         if (transcriptBox) transcriptBox.textContent = `You said: “${cleaned}”`;
         state.voiceProcessing = true;
+        setVoiceUiState("thinking");
         routeVoiceCommand(cleaned);
       }
     };
     recognition.onerror = (event) => {
-      const message = event.error === "not-allowed" ? "Microphone access is blocked. Allow it in your browser settings to use voice." :
-        event.error === "no-speech" ? "I didn’t hear anything. I’ll keep the conversation ready; try speaking again." :
-        `Voice input stopped (${event.error}). You can retry or use the menu.`;
-      setVoiceStatus(message);
-      if (["not-allowed", "service-not-allowed"].includes(event.error)) stopVoiceSession();
+      if (event.error === "aborted") return;
+      if (event.error === "no-speech") {
+        setVoiceStatus("I didn't hear anything clearly — still listening. Speak whenever ready.");
+        return;
+      }
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+        setVoiceStatus("Microphone access is blocked. Allow microphone permission in your browser settings or type a command below.");
+        const fb = $("voice-fallback-form");
+        if (fb) fb.hidden = false;
+        stopVoiceSession();
+        return;
+      }
+      if (event.error === "audio-capture") {
+        setVoiceStatus("No working microphone found. Check device audio settings or type a command below.");
+        const fb = $("voice-fallback-form");
+        if (fb) fb.hidden = false;
+        stopVoiceSession();
+        return;
+      }
+      setVoiceStatus(`Voice recognition notice (${event.error}). Retrying cleanly...`);
     };
     recognition.onend = () => {
       state.recognition = null;
       $("main-voice-btn")?.classList.remove("is-listening");
       const label = $("main-voice-btn")?.querySelector(".main-voice-label");
-      if (label) label.textContent = state.voiceSessionActive ? "Your turn" : "Tap to talk";
-      if (state.voiceSessionActive && !state.voiceProcessing) {
-        window.setTimeout(() => startVoiceInput("assistant"), 450);
+      if (label) label.textContent = state.voiceSessionActive ? "Listening Ready" : "Voice Assistant";
+      if (state.voiceSessionActive && !state.voiceProcessing && !state.voiceIsSpeaking) {
+        window.setTimeout(() => startVoiceInput("assistant"), 380);
       }
     };
     try { recognition.start(); }
     catch (_error) {
       state.recognition = null;
-      setVoiceStatus("Could not start voice input. Check microphone permission and try again.");
+      setVoiceStatus("Could not start microphone recognition. Check browser permission and try again.");
     }
   }
 
   function stopVoiceSession() {
     state.voiceSessionActive = false;
     state.voiceProcessing = false;
-    if (state.recognition) state.recognition.stop();
-    if (window.speechSynthesis) window.speechSynthesis.cancel();
+    state.voiceIsSpeaking = false;
+    if (state.recognition) {
+      try { state.recognition.stop(); } catch (_e) {}
+      state.recognition = null;
+    }
+    stopMicWaveform();
+    if (window.speechSynthesis) {
+      try { window.speechSynthesis.cancel(); } catch (_e) {}
+    }
     state.speechSequence += 1;
-    state.voiceEnabled = false;
     const button = $("main-voice-btn");
-    button?.classList.remove("is-listening");
-    button?.classList.remove("is-session-active");
+    button?.classList.remove("is-listening", "is-session-active");
     button?.setAttribute("aria-pressed", "false");
     const label = button?.querySelector(".main-voice-label");
-    if (label) label.textContent = "Tap to talk";
-    setVoiceStatus("Conversation paused. Tap the mic when you are ready.");
+    if (label) label.textContent = "Voice Assistant";
+    setVoiceUiState("paused");
+    setVoiceStatus("Voice session paused. Tap the microphone when you are ready.");
   }
 
-  function startVoiceSession() {
-    if (state.voiceAvailable === false) {
-      const msg =
-        state.voiceUnavailableMessage ||
-        "Voice command assistant is currently unavailable. You can still plan trips, chat with Laya Guide, and search fares.";
+  async function startVoiceSession() {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition || !window.isSecureContext) {
+      const msg = !window.isSecureContext
+        ? "Voice microphone requires HTTPS or localhost. Type your travel command below."
+        : "Speech recognition is unsupported in this browser (try Chrome, Edge, or Android Chrome). Type your travel command below.";
       setVoiceStatus(msg);
+      const fb = $("voice-fallback-form");
+      if (fb) fb.hidden = false;
+      const dr = $("voice-console-drawer");
+      if (dr) dr.hidden = false;
       showToast(msg, false);
       return;
     }
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      setVoiceStatus("Voice is not supported in this browser. Use Chrome or Edge, or choose a tool from Menu.");
-      return;
-    }
     state.voiceSessionActive = true;
-    state.voiceEnabled = true;
+    state.voiceEnabled = !state.voiceMuted;
     $("main-voice-btn")?.setAttribute("aria-pressed", "true");
     $("main-voice-btn")?.classList.add("is-session-active");
-    setVoiceStatus("Starting your voice conversation. Your browser will ask for microphone access.");
+    const drawer = $("voice-console-drawer");
+    if (drawer) drawer.hidden = false;
+    setVoiceStatus("Requesting microphone access...");
+    setVoiceUiState("listening");
+    const micOk = await startMicWaveform();
+    if (!micOk) {
+      stopVoiceSession();
+      return;
+    }
     startVoiceInput("assistant");
   }
 
   async function routeVoiceCommand(text) {
-    const trimmed = text.trim();
+    const trimmed = String(text || "").trim();
+    if (!trimmed) {
+      state.voiceProcessing = false;
+      return;
+    }
+    const transcriptBox = $("voice-transcript");
+    if (transcriptBox) transcriptBox.textContent = `You said: “${trimmed}”`;
     state.voiceConversation.push({ role: "user", content: trimmed });
-    state.voiceConversation = state.voiceConversation.slice(-12);
-    if (/^(stop|stop listening|pause|end conversation|goodbye|bye)$/i.test(trimmed)) {
-      stopVoiceSession();
-      state.voiceEnabled = true;
-      speakGuideReply("Okay, conversation paused. Tap the mic when you need me.");
-      return;
-    }
-    if (isStandaloneGreeting(trimmed)) {
-      const firstName = state.user?.name?.trim().split(/\s+/)[0];
-      const destination = state.activeGuide?.short_destination || state.activeGuide?.trip?.destination;
-      const nameGreeting = firstName ? `Hi ${firstName}!` : "Hi!";
-      const isWellbeingGreeting = /^how are you\b/i.test(trimmed);
-      const reply = isWellbeingGreeting
-        ? `I'm doing well, thanks for asking, ${firstName || "friend"}. How can I help${destination ? ` with your trip to ${destination}` : ""}?`
-        : `${nameGreeting} I'm here and ready to help${destination ? ` with your trip to ${destination}` : ""}. What would you like to know?`;
-      speakGuideReply(reply);
-      return;
-    }
+    state.voiceConversation = state.voiceConversation.slice(-14);
+    renderVoiceHistory();
+
     try {
-      setVoiceStatus("Understanding your request...");
-      if (typeof API.interpretVoiceCommand !== "function") {
-        throw new Error("Laya scripts are out of date. Refresh the page with Ctrl+F5 and try again.");
-      }
+      setVoiceStatus("Executing command...");
+      setVoiceUiState("thinking");
+
       const today = new Date();
       const localToday = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-      const result = await API.interpretVoiceCommand(trimmed, {
-        page: state.activePage,
-        guide_step: state.guideStep,
-        today: localToday,
-        destination: state.activeGuide?.trip?.destination || state.placeQuery || null,
-        trip: state.activeGuide?.trip || null,
-        trip_draft: state.voiceTripDraft || {},
-        active_guide: state.activeGuide ? {
-          destination: state.activeGuide.resolved_destination || state.activeGuide.short_destination || null,
-          day_plan: (state.activeGuide.days_guide || []).slice(0, 7).map((day) => ({
-            day: day.day_number,
-            headline: day.headline,
-            stops: (day.stops || []).slice(0, 5).map((stop) => stop.title),
-          })),
-          hotel_options: (state.activeGuide.hotels || []).slice(0, 4).map((hotel) => hotel.name),
-          weather: (state.activeGuide.weather?.days || []).slice(0, 3).map((day) => day.weather_summary),
-        } : null,
-        fare_search: {
-          origin: $("fare-origin")?.value || null,
-          destination: $("fare-destination")?.value || null,
-          travel_date: $("fare-date")?.value || null,
-          mode: $("fare-mode")?.value || null,
+
+      const activeLang = $("voice-language")?.value || state.voicePrefs.lang || "en-IN";
+      const res = await API.executeVoiceCommand({
+        message: trimmed,
+        language: activeLang,
+        preferred_language: activeLang,
+        auto_detect: Boolean(state.voicePrefs.autoDetect),
+        user_id: state.user?.user_id || null,
+        user_name: state.user?.name || null,
+        gender: state.gender || "female",
+        context: {
+          page: state.activePage,
+          guide_step: state.guideStep,
+          today: localToday,
+          preferred_language: activeLang,
+          auto_detect: Boolean(state.voicePrefs.autoDetect),
+          origin: $("plan-origin")?.value?.trim() || "Bengaluru",
+          destination: state.voiceTripDraft?.destination || state.activeGuide?.trip?.destination || state.placeQuery || null,
+          trip: state.activeGuide?.trip || null,
+          trip_draft: state.voiceTripDraft || {},
+          active_guide: state.activeGuide || null,
+          recent_conversation: state.voiceConversation.slice(-6),
         },
-        recent_conversation: state.voiceConversation.slice(-4),
       });
-      const intent = result.intent || {};
-      const reply = String(intent.reply || "I heard you. Tell me a little more so I can help.");
-      if (intent.action === "clarify" && (intent.origin || intent.mode || /\b(fare|flight|bus|train)\b/i.test(trimmed))) {
-        intent.action = "fare_search";
+
+      if (res.session_context) {
+        state.voiceTripDraft = res.session_context;
       }
-      if (intent.action === "clarify" && !state.activeGuide && state.guideStep === "details" &&
-          (intent.start_date || intent.end_date || intent.duration_days || intent.budget || intent.travellers || Object.keys(state.voiceTripDraft || {}).length > 0)) {
-        intent.action = "plan_trip";
+
+      const replyLang = res.response_language || activeLang;
+      if (res.auto_detected && replyLang && $("voice-language")) {
+        const langSel = $("voice-language");
+        if (Array.from(langSel.options).some((o) => o.value === replyLang)) {
+          langSel.value = replyLang;
+          state.voicePrefs.lang = replyLang;
+          saveVoicePrefs();
+          refreshVoiceCapabilitiesUI();
+        }
       }
-      if (intent.action === "greeting" || intent.action === "clarify") {
-        speakGuideReply(reply);
+
+      const uiAction = res.ui_action;
+      const reply = String(res.spoken_reply || "Done.");
+
+      if (uiAction === "stop_speaking") {
+        stopSpeakingNow();
+        setVoiceStatus("Speech stopped.");
         return;
       }
-      if (intent.action === "open_page") {
-        const page = intent.page || "guide";
-        setPage(page);
-        if (page === "guide" && state.activeGuide) $("page-guide")?.classList.remove("voice-home");
-        else if (page === "guide") $("page-guide")?.classList.add("voice-home");
-        speakGuideReply(reply);
+      if (uiAction === "stop_listening") {
+        stopVoiceSession();
         return;
       }
-      if (intent.action === "plan_trip") {
-        if (state.activeGuide?.trip?.trip_id) {
-          const asksForNewTrip = /\b(new|another|different)\s+(?:trip|journey|vacation|holiday)\b/i.test(trimmed) &&
-            intent.destination && intent.destination.toLowerCase() !== String(state.activeGuide.trip.destination || "").toLowerCase();
-          if (asksForNewTrip) {
-            state.activeGuide = null;
-            state.voiceTripDraft = {};
-            state.placeQuery = "";
-            setGuideStep("place");
-            $("page-guide")?.classList.add("voice-home");
-          } else {
-            const changed = await updateVoiceTrip(intent);
-            if (!changed) await sendChatMessage(trimmed);
-            return;
+      if (uiAction === "sync_planner_form") {
+        const sc = res.session_context || {};
+        if (sc.destination) {
+          state.placeQuery = sc.destination;
+          if ($("place-blank-input")) $("place-blank-input").value = sc.destination;
+          if ($("chosen-place-preview")) $("chosen-place-preview").textContent = sc.destination;
+        }
+        if (sc.duration_days && $("plan-duration-days")) $("plan-duration-days").value = String(sc.duration_days);
+        if (sc.budget && $("plan-budget")) $("plan-budget").value = String(sc.budget);
+        if (sc.travellers && $("plan-travellers")) $("plan-travellers").value = String(sc.travellers);
+        setPage("guide");
+        setGuideStep("details");
+      } else if (uiAction === "apply_guide_payload" && res.trip_payload) {
+        applyGuidePayload(res.trip_payload, true);
+        $("page-guide")?.classList.remove("voice-home");
+      } else if (uiAction === "update_days_guide" && res.data?.days_guide && state.activeGuide) {
+        state.activeGuide.days_guide = res.data.days_guide;
+        renderDaysGuide(res.data.days_guide, state.activeGuide.short_destination || state.activeGuide.trip?.destination || "");
+        if (res.data.map_waypoints) {
+          state.activeGuide.map_waypoints = res.data.map_waypoints;
+          window.LayaTravelMap3D?.render(
+            $("guide-3d-map-panel"),
+            res.data.map_waypoints,
+            state.activeHiddenGems || [],
+            state.activeGuide.short_destination || "",
+            state.activeGuide
+          );
+        }
+      } else if (uiAction === "apply_chat_update" && res.data) {
+        if (state.activeGuide) {
+          if (res.data.days_guide) {
+            state.activeGuide.days_guide = res.data.days_guide;
+            renderDaysGuide(res.data.days_guide, state.activeGuide.short_destination || "");
+          }
+          if (res.data.map_waypoints) {
+            state.activeGuide.map_waypoints = res.data.map_waypoints;
+            window.LayaTravelMap3D?.render(
+              $("guide-3d-map-panel"),
+              res.data.map_waypoints,
+              state.activeHiddenGems || [],
+              state.activeGuide.short_destination || "",
+              state.activeGuide
+            );
+          }
+          if (res.data.budget_breakdown) {
+            state.activeGuide.budget_breakdown = res.data.budget_breakdown;
+            renderBudgetStrip(res.data.budget_breakdown);
+            renderBudgetOptimizer(res.data.budget_breakdown);
           }
         }
-        state.voiceTripDraft = { ...(state.voiceTripDraft || {}), ...intent };
-        if (intent.destination) state.placeQuery = intent.destination;
-        if (state.placeQuery) {
-          const input = $("place-blank-input");
-          if (input) input.value = state.placeQuery;
-          setGuideStep("details");
-          $("page-guide")?.classList.remove("voice-home");
+      } else if (uiAction === "render_hotels" && res.data?.hotels) {
+        setPage("guide");
+        if (state.activeGuide) {
+          setGuideStep("workspace");
+          state.activeGuide.hotels = res.data.hotels;
         }
-        const draft = state.voiceTripDraft;
-        if (draft.duration_days && !draft.start_date) {
-          const start = new Date(`${localToday}T12:00:00`);
-          start.setDate(start.getDate() + 7);
-          draft.start_date = start.toISOString().slice(0, 10);
-        }
-        if (draft.duration_days && draft.start_date && !draft.end_date) {
-          const end = new Date(`${draft.start_date}T12:00:00`);
-          end.setDate(end.getDate() + Math.max(1, Number(draft.duration_days)) - 1);
-          draft.end_date = end.toISOString().slice(0, 10);
-        }
-        if (draft.start_date) $("plan-start-date").value = draft.start_date;
-        if (draft.end_date) $("plan-end-date").value = draft.end_date;
-        if (draft.budget) $("plan-budget").value = String(draft.budget);
-        if (draft.currency) $("plan-currency").value = String(draft.currency).toUpperCase();
-        if (draft.travellers) $("plan-travellers").value = String(draft.travellers);
-        if (draft.travelling_with) {
-          $("plan-companions").value = String(draft.travelling_with).toLowerCase();
-          syncCompanionPills(draft.travelling_with);
-        }
-        updateFxPreview();
-        const missing = [];
-        if (!state.placeQuery) missing.push("destination");
-        if (!draft.start_date || !draft.end_date) missing.push("dates or trip duration");
-        if (!draft.budget) missing.push("total budget");
-        if (!draft.travellers) missing.push("number of travelers");
-        if (!draft.travelling_with) missing.push("who is traveling with you");
-        if (missing.length) {
-          speakGuideReply(reply || `I still need your ${missing.join(", ")}.`);
-          return;
-        }
-        await submitVoiceTripPlan();
-        return;
-      }
-      if (intent.action === "fare_search") {
+        renderGuideHotels(res.data.hotels, res.data.location || "");
+        $("guide-stays-panel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } else if (uiAction === "render_weather" && res.data?.weather) {
+        setPage("guide");
+        if (state.activeGuide) setGuideStep("workspace");
+        renderWeatherStrip(res.data.weather, "");
+      } else if (uiAction === "scroll_to_itinerary") {
+        setPage("guide");
+        if (state.activeGuide) setGuideStep("workspace");
+        $("guide-days-container")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else if (uiAction === "scroll_to_budget") {
+        setPage("guide");
+        if (state.activeGuide) setGuideStep("workspace");
+        $("guide-budget-strip")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } else if (uiAction === "scroll_to_map") {
+        setPage("guide");
+        if (state.activeGuide) setGuideStep("workspace");
+        $("guide-3d-map-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else if (uiAction === "focus_bookings") {
+        setPage("guide");
+        if (state.activeGuide) setGuideStep("workspace");
+        $("guide-autonomous-dashboard")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      } else if (uiAction === "render_fares") {
         setPage("fares");
-        if (intent.origin) $("fare-origin").value = intent.origin;
-        if (intent.destination) $("fare-destination").value = intent.destination;
-        if (intent.start_date) $("fare-date").value = intent.start_date;
-        if (intent.mode) $("fare-mode").value = intent.mode;
-        const missing = [];
-        if (!$("fare-origin").value.trim()) missing.push("origin");
-        if (!$("fare-destination").value.trim()) missing.push("destination");
-        if (!$("fare-date").value) missing.push("travel date");
-        if (missing.length) { speakGuideReply(reply || `For a fare search, I need your ${missing.join(" and ")}.`); return; }
-        $("fare-search-form").requestSubmit();
-        return;
       }
-      if (["hotel_search", "restaurant_search", "places_search", "weather"].includes(intent.action)) {
-        await runVoiceDiscovery(intent);
-        return;
-      }
-      if (intent.action === "guide_chat" && state.activeGuide) {
-        appendChatMessage("user", trimmed);
-        appendChatMessage("guide", reply);
-        return;
-      }
-      speakGuideReply(reply);
+
+      speakGuideReply(reply, res.executed_action, replyLang);
     } catch (error) {
-      const friendly =
-        error?.message ||
-        "Voice command assistant is currently unavailable. You can continue using the Trip Planner and AI Guide chat.";
-      if (error?.status === 503) {
-        state.voiceAvailable = false;
-        state.voiceUnavailableMessage = friendly;
-        state.voiceSessionActive = false;
-        state.voiceEnabled = false;
-        if (state.recognition) {
-          try { state.recognition.stop(); } catch (_stopErr) {}
-        }
-        const button = $("main-voice-btn");
-        button?.classList.remove("is-listening", "is-session-active");
-        button?.setAttribute("aria-pressed", "false");
-        const label = button?.querySelector(".main-voice-label");
-        if (label) label.textContent = "Voice Unavailable";
-      }
+      const friendly = error?.message || "Could not process that voice command right now.";
       setVoiceStatus(friendly);
       state.voiceProcessing = false;
-      if (error?.status !== 503 && window.speechSynthesis && state.voiceEnabled) {
-        speakGuideReply(friendly);
-      } else {
-        showToast(friendly, false);
-      }
+      setVoiceUiState(state.voiceSessionActive ? "listening" : "ready");
+      showToast(friendly, true);
     }
   }
 
@@ -1275,30 +1761,43 @@
   }
 
   async function refreshVoiceAvailability() {
-    if (typeof API.voiceStatus !== "function") return;
-    try {
-      const vs = await API.voiceStatus();
-      state.voiceAvailable = Boolean(vs?.available);
-      const button = $("main-voice-btn");
-      const label = button?.querySelector(".main-voice-label");
-      if (!state.voiceAvailable) {
-        const msg =
-          vs?.message ||
-          "Voice command assistant is currently unavailable. Use the Trip Planner or AI Guide chat anytime.";
-        state.voiceUnavailableMessage = msg;
-        if (button) button.title = msg;
-        if (label && !state.voiceSessionActive) label.textContent = "Voice Concierge";
-        setVoiceStatus(msg);
-      } else {
-        state.voiceUnavailableMessage = "";
-        if (button) button.removeAttribute("title");
-      }
-    } catch (_err) {
-      // Non-blocking readiness check; ignore transient errors
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const button = $("main-voice-btn");
+    const label = button?.querySelector(".main-voice-label");
+    const fb = $("voice-fallback-form");
+    if (!window.isSecureContext) {
+      state.voiceAvailable = false;
+      const msg = "Microphone requires HTTPS or localhost. Type a travel command below to use the voice assistant.";
+      setVoiceStatus(msg);
+      if (fb) fb.hidden = false;
+      return;
     }
+    if (!SpeechRecognition) {
+      state.voiceAvailable = false;
+      const msg = "Browser Speech Recognition is not supported here (use Chrome, Edge, or Android Chrome), or type a command below.";
+      setVoiceStatus(msg);
+      if (fb) fb.hidden = false;
+      if (label) label.textContent = "Voice Console";
+      return;
+    }
+    state.voiceAvailable = true;
+    state.voiceUnavailableMessage = "";
+    if (button) button.removeAttribute("title");
+    if (label && !state.voiceSessionActive) label.textContent = "Voice Assistant";
+    setVoiceStatus("Voice Assistant ready — tap the microphone and speak naturally.");
+    setVoiceUiState("ready");
+    refreshVoiceCapabilitiesUI();
   }
 
   async function refreshHealth() {
+    loadVoicePrefs();
+    populateVoiceLanguageCatalog();
+    if (window.speechSynthesis && typeof window.speechSynthesis.addEventListener === "function") {
+      if (!refreshHealth._voicesBound) {
+        window.speechSynthesis.addEventListener("voiceschanged", refreshVoiceCapabilitiesUI);
+        refreshHealth._voicesBound = true;
+      }
+    }
     const badge = $("db-health-pill");
     try {
       const h = await API.health();
@@ -1781,7 +2280,8 @@
           $("guide-3d-map-panel"),
           state.activeGuide.map_waypoints || [],
           state.activeHiddenGems,
-          state.activeGuide.short_destination || destination
+          state.activeGuide.short_destination || destination,
+          state.activeGuide
         );
       }
     } catch (err) {
@@ -2226,7 +2726,8 @@
       $("guide-3d-map-panel"),
       res.map_waypoints || [],
       state.activeHiddenGems || [],
-      res.short_destination || dest
+      res.short_destination || dest,
+      res
     );
     loadAndRenderHiddenGems(res.short_destination || dest, {
       lat: res.destination_coords?.latitude ?? res.hotels?.[0]?.latitude ?? null,
@@ -2630,7 +3131,8 @@
           $("guide-3d-map-panel"),
           state.activeGuide.map_waypoints || res.map_waypoints || [],
           state.activeHiddenGems || [],
-          res.destination
+          res.destination,
+          state.activeGuide
         );
       }
       if (res.weather && res.weather.days) {
@@ -2904,14 +3406,101 @@
       if (state.voiceSessionActive) stopVoiceSession();
       else startVoiceSession();
     });
+    $("voice-stop-listen-btn")?.addEventListener("click", stopVoiceSession);
+    $("voice-stop-speak-btn")?.addEventListener("click", stopSpeakingNow);
+    $("voice-mute-btn")?.addEventListener("click", (ev) => {
+      state.voiceMuted = !state.voiceMuted;
+      state.voiceEnabled = !state.voiceMuted;
+      state.voicePrefs.muted = state.voiceMuted;
+      saveVoicePrefs();
+      if (state.voiceMuted) stopSpeakingNow();
+      ev.currentTarget.setAttribute("aria-pressed", String(state.voiceMuted));
+      ev.currentTarget.textContent = state.voiceMuted ? "🔇 Muted" : "🔊 Voice On";
+    });
+    $("voice-language")?.addEventListener("change", (ev) => {
+      state.voicePrefs.lang = ev.currentTarget.value || "en-IN";
+      saveVoicePrefs();
+      refreshVoiceCapabilitiesUI();
+      if (state.voiceSessionActive && state.recognition) {
+        try { state.recognition.stop(); } catch (_e) {}
+      }
+    });
+    $("voice-settings-toggle")?.addEventListener("click", (ev) => {
+      const dr = $("voice-console-drawer");
+      if (!dr) return;
+      const opening = dr.hidden;
+      dr.hidden = !opening;
+      ev.currentTarget.setAttribute("aria-expanded", String(opening));
+      if (opening) refreshVoiceCapabilitiesUI();
+    });
+    $("voice-select-voice")?.addEventListener("change", (ev) => {
+      state.voicePrefs.voiceName = ev.currentTarget.value || "auto";
+      saveVoicePrefs();
+      refreshVoiceCapabilitiesUI();
+    });
+    $("voice-mic-language")?.addEventListener("change", (ev) => {
+      state.voicePrefs.micLang = ev.currentTarget.value || "auto";
+      saveVoicePrefs();
+      if (state.voiceSessionActive && state.recognition) {
+        try { state.recognition.stop(); } catch (_e) {}
+      }
+    });
+    $("voice-autodetect-toggle")?.addEventListener("change", (ev) => {
+      state.voicePrefs.autoDetect = Boolean(ev.currentTarget.checked);
+      saveVoicePrefs();
+      refreshVoiceCapabilitiesUI();
+    });
+    $("voice-speed-slider")?.addEventListener("input", (ev) => {
+      const speed = Number(ev.currentTarget.value || 1.0);
+      state.voicePrefs.speed = speed;
+      const lbl = $("voice-speed-value");
+      if (lbl) lbl.textContent = `${speed.toFixed(2)}x`;
+      saveVoicePrefs();
+    });
+    $("voice-settings-stop-btn")?.addEventListener("click", stopSpeakingNow);
+    $("voice-preview-btn")?.addEventListener("click", async () => {
+      const langCode = $("voice-language")?.value || state.voicePrefs.lang || "en-IN";
+      const previews = {
+        "hi-IN": "नमस्ते! मैं लया हूँ। आपकी यात्रा की योजना बनाने में मुझे खुशी होगी।",
+        "kn-IN": "ನಮಸ್ಕಾರ! ನಾನು ಲಯಾ, ನಿಮ್ಮ AI ಪ್ರಯಾಣ ಸಹಾಯಕಿ. ನಿಮ್ಮ ಪ್ರವಾಸವನ್ನು ಯೋಜಿಸಲು ಸಿದ್ಧಳಿದ್ದೇನೆ.",
+        "ta-IN": "வணக்கம்! நான் லயா, உங்கள் AI பயண உதவியாளர்.",
+        "te-IN": "నమస్కారం! నేను లయా, మీ AI ట్రావెల్ అసిస్టెంట్.",
+        "es-ES": "¡Hola! Soy Laya, tu asistente de viajes con inteligencia artificial.",
+        "fr-FR": "Bonjour ! Je suis Laya, votre assistante de voyage intelligente.",
+        "ja-JP": "こんにちは！私はAIトラベルアシスタントのラヤです。",
+        "ar-SA": "مرحباً! أنا لايا، مساعدتك الذكية للسفر.",
+      };
+      const sample = previews[langCode] || "Hello! I am Laya, your AI female travel companion. Ask me to plan your trip, compare hotels, or check your budget.";
+      state.voiceLastSpokenText = "";
+      await speakGuideReply(sample, "voice_preview", langCode);
+    });
+    $("voice-clear-history-btn")?.addEventListener("click", () => {
+      state.voiceConversation = [];
+      state.voiceTripDraft = {};
+      renderVoiceHistory();
+      setVoiceStatus("Conversation history & session draft cleared.");
+    });
+    $("voice-fallback-form")?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const inp = $("voice-fallback-input");
+      const val = (inp?.value || "").trim();
+      if (!val) return;
+      inp.value = "";
+      const dr = $("voice-console-drawer");
+      if (dr) dr.hidden = false;
+      await routeVoiceCommand(val);
+    });
     $("voice-manual-toggle")?.addEventListener("click", (event) => {
       const guide = $("page-guide");
       const voiceFocused = guide?.classList.toggle("voice-home") === true;
+      const dr = $("voice-console-drawer");
+      if (dr && voiceFocused) dr.hidden = false;
       event.currentTarget.textContent = voiceFocused ? "Show trip planning form" : "Voice focus mode";
     });
     $("voice-replies-btn")?.addEventListener("click", (event) => {
-      state.voiceEnabled = !state.voiceEnabled;
-      if (!state.voiceEnabled && window.speechSynthesis) window.speechSynthesis.cancel();
+      state.voiceMuted = !state.voiceMuted;
+      state.voiceEnabled = !state.voiceMuted;
+      if (state.voiceMuted) stopSpeakingNow();
       event.currentTarget.setAttribute("aria-pressed", String(state.voiceEnabled));
       event.currentTarget.textContent = state.voiceEnabled ? "Replies on" : "Replies off";
     });
@@ -3242,7 +3831,8 @@
             $("guide-3d-map-panel"),
             res.map_waypoints,
             state.activeHiddenGems || [],
-            state.activeGuide.short_destination || ""
+            state.activeGuide.short_destination || "",
+            state.activeGuide
           );
         }
         showToast(`Day ${dayNum} regenerated!`);
@@ -4338,7 +4928,9 @@
     if ($("plan-start-date")) $("plan-start-date").value = start;
     if ($("plan-end-date")) $("plan-end-date").value = end;
 
+    loadVoicePrefs();
     bindEvents();
+    populateVoiceLanguageCatalog();
     syncFavoriteButtons();
     initScrollAndParallaxAnimations();
     bootstrapAuth();

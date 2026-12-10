@@ -5,7 +5,13 @@ from __future__ import annotations
 from fastapi import APIRouter, Header, HTTPException
 
 from laya.api.routes.auth import extract_bearer_token
-from laya.api.schemas import AgentChatRequest, AgentPlanRequest, VoiceCommandRequest
+from laya.api.schemas import (
+    AgentChatRequest,
+    AgentPlanRequest,
+    TextToSpeechRequest,
+    VoiceCommandExecuteRequest,
+    VoiceCommandRequest,
+)
 from laya.services.auth import get_user_from_token, normalize_gender
 from laya.services.guide_agent import (
     chat_with_guide_service,
@@ -16,6 +22,11 @@ from laya.services.local_ai import (
     LocalAIUnavailableError,
     check_local_ai_status,
     interpret_voice_command,
+)
+from laya.services.voice_assistant import execute_voice_command_service
+from laya.services.voice_providers import (
+    get_multilingual_capabilities_catalog,
+    synthesize_cloud_female_tts,
 )
 
 router = APIRouter(prefix="/api/agent", tags=["AI Tourist Guide"])
@@ -35,6 +46,49 @@ async def agent_interpret_endpoint(payload: VoiceCommandRequest) -> dict[str, ob
     except (LocalAIUnavailableError, RuntimeError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return {"status": "ok", "intent": intent}
+
+
+@router.get("/voice-languages", summary="List supported multilingual voice languages and honest capabilities")
+async def agent_voice_languages_endpoint() -> dict[str, object]:
+    """Return all supported world languages with verified STT, AI, and female TTS capabilities."""
+    return get_multilingual_capabilities_catalog()
+
+
+@router.post("/tts", summary="Synthesize female multilingual voice audio when cloud TTS is configured")
+async def agent_tts_endpoint(payload: TextToSpeechRequest) -> dict[str, object]:
+    """Synthesize speech using configured female neural TTS or report honest browser fallback."""
+    return await synthesize_cloud_female_tts(
+        text=payload.text,
+        language=payload.language,
+        speed=payload.speed,
+        voice_preference=payload.voice_preference,
+    )
+
+
+@router.post("/voice-command", summary="Understand a voice utterance and execute real backend travel actions")
+async def agent_voice_command_endpoint(
+    payload: VoiceCommandExecuteRequest,
+    authorization: str | None = Header(default=None),
+) -> dict[str, object]:
+    """Extract structured intent using OpenAI/Ollama/NLU fallback and execute real trip/search actions."""
+    user_id, user_name, gender = _resolve_user_context(
+        payload.user_id,
+        payload.user_name,
+        payload.gender,
+        authorization,
+    )
+    return await execute_voice_command_service(
+        message=payload.message,
+        context={
+            **(payload.context or {}),
+            "language": payload.language,
+            "preferred_language": payload.preferred_language or payload.language,
+            "auto_detect": payload.auto_detect,
+        },
+        user_id=user_id,
+        user_name=user_name,
+        gender=gender,
+    )
 
 
 def _resolve_user_context(

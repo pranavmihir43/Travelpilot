@@ -25,8 +25,8 @@ from laya.db.operations import (
     update_trip,
 )
 from laya.models import GeoLocation, ItineraryItem
-from laya.services.airports import resolve_airports_for_place
-from laya.services.autonomous_agent import build_autonomous_trip_package
+from laya.services.airports import AIRPORTS_BY_IATA, resolve_airports_for_place
+from laya.services.autonomous_agent import _haversine_km, build_autonomous_trip_package
 from laya.services.booking_orchestrator import propose_trip_bookings
 from laya.services.budget import (
     compute_smart_budget_allocation,
@@ -590,10 +590,142 @@ def _extract_map_waypoints(days_guide: list[dict[str, Any]]) -> list[dict[str, A
                     "longitude": float(lon),
                     "address": stop.get("address"),
                     "wikipedia_url": stop.get("wikipedia_url"),
+                    "estimated_cost": stop.get("estimated_cost"),
+                    "cost_currency": stop.get("cost_currency"),
+                    "price_source": stop.get("price_source"),
+                    "source": stop.get("source"),
+                    "booking_url": stop.get("booking_url"),
+                    "selection_reason": stop.get("selection_reason"),
+                    "rating": stop.get("rating"),
+                    "opening_hours": stop.get("opening_hours"),
+                    "image_url": stop.get("image_url"),
+                    "transit_from_prev": stop.get("transit_from_prev"),
                 }
             )
             order += 1
     return waypoints
+
+
+def _build_command_center_context(
+    *,
+    origin_coords: dict[str, Any] | None,
+    destination_coords: dict[str, Any] | None,
+    origin_label: str | None,
+    destination_label: str,
+    origin_airport: dict[str, Any] | None,
+    destination_airport: dict[str, Any] | None,
+    route_distance_km: float | None,
+    selected_transport: dict[str, Any] | None,
+    selected_hotel: dict[str, Any] | None,
+    days_guide: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Assemble verified origin/destination route geometry, real hubs, and daily metrics."""
+    stations: list[dict[str, Any]] = []
+    route_points: list[dict[str, Any]] = []
+
+    if origin_coords and origin_coords.get("latitude") is not None and origin_coords.get("longitude") is not None:
+        o_node = {
+            "title": (origin_label or origin_coords.get("display_name") or "Departure").split(",")[0].strip(),
+            "address": origin_coords.get("display_name") or origin_label,
+            "latitude": float(origin_coords["latitude"]),
+            "longitude": float(origin_coords["longitude"]),
+            "item_type": "transport",
+            "role": "departure",
+            "iata": (origin_airport or {}).get("iata"),
+        }
+        stations.append(o_node)
+        route_points.append(o_node)
+
+    def _add_real_airport_hub(ap_dict: dict[str, Any] | None, anchor: dict[str, Any] | None, role: str, min_offset_km: float) -> None:
+        iata = str((ap_dict or {}).get("iata") or "").upper()
+        ap = AIRPORTS_BY_IATA.get(iata)
+        if not ap or ap.latitude is None or ap.longitude is None:
+            return
+        if anchor and anchor.get("latitude") is not None and anchor.get("longitude") is not None:
+            gap = _haversine_km(float(anchor["latitude"]), float(anchor["longitude"]), ap.latitude, ap.longitude)
+            if gap is not None and gap < min_offset_km:
+                return
+        hub = {
+            "title": f"{ap.iata} · {ap.name}",
+            "address": f"{ap.city}, {ap.country}",
+            "latitude": float(ap.latitude),
+            "longitude": float(ap.longitude),
+            "item_type": "transport",
+            "role": role,
+            "iata": ap.iata,
+        }
+        stations.append(hub)
+        route_points.append(hub)
+
+    chosen_mode = str((selected_transport or {}).get("mode") or "").lower()
+    if chosen_mode in {"flights", "flexible", ""}:
+        _add_real_airport_hub(origin_airport, origin_coords, "origin_airport", 12.0)
+        _add_real_airport_hub(destination_airport, destination_coords, "destination_airport", 8.0)
+
+    if destination_coords and destination_coords.get("latitude") is not None and destination_coords.get("longitude") is not None:
+        d_node = {
+            "title": (destination_label or "Destination").split(",")[0].strip(),
+            "address": destination_coords.get("display_name") or destination_label,
+            "latitude": float(destination_coords["latitude"]),
+            "longitude": float(destination_coords["longitude"]),
+            "item_type": "transport",
+            "role": "arrival",
+            "iata": (destination_airport or {}).get("iata"),
+        }
+        # Avoid appending duplicate arrival marker if <3 km from origin (local trip)
+        if not route_points or (_haversine_km(route_points[-1]["latitude"], route_points[-1]["longitude"], d_node["latitude"], d_node["longitude"]) or 0) >= 3.0:
+            stations.append(d_node)
+            route_points.append(d_node)
+
+    daily_stats: list[dict[str, Any]] = []
+    for day in days_guide:
+        stops = list(day.get("stops") or [])
+        attr_cnt = sum(1 for s in stops if s.get("item_type") in {"place", "attraction", "gem"})
+        rest_cnt = sum(1 for s in stops if s.get("item_type") == "restaurant")
+        est_spend = sum(int(round(float(s.get("estimated_cost") or 0))) for s in stops)
+        t_mins = sum(int((s.get("transit_from_prev") or {}).get("estimated_minutes") or 0) for s in stops)
+        t_km = round(sum(float((s.get("transit_from_prev") or {}).get("distance_km") or 0.0) for s in stops), 1)
+        daily_stats.append(
+            {
+                "day_number": int(day.get("day_number") or 1),
+                "date": day.get("date"),
+                "headline": day.get("headline"),
+                "stops_count": len(stops),
+                "attractions_count": attr_cnt,
+                "restaurants_count": rest_cnt,
+                "estimated_spend": est_spend,
+                "total_transit_minutes": t_mins,
+                "total_transit_km": t_km,
+                "weather_summary": day.get("weather_summary"),
+            }
+        )
+
+    return {
+        "stations": stations,
+        "intercity_route": {
+            "origin_name": (origin_label or "").split(",")[0].strip() or None,
+            "destination_name": (destination_label or "").split(",")[0].strip(),
+            "mode": (selected_transport or {}).get("mode") or "flexible",
+            "provider": (selected_transport or {}).get("provider"),
+            "duration_label": (selected_transport or {}).get("duration_label"),
+            "distance_km": route_distance_km,
+            "price_inr": (selected_transport or {}).get("price_inr"),
+            "price_source": (selected_transport or {}).get("price_source"),
+            "points": route_points if len(route_points) >= 2 else [],
+        },
+        "selected_hotel_summary": {
+            "name": selected_hotel.get("name"),
+            "room_type": selected_hotel.get("room_type"),
+            "rating": selected_hotel.get("rating"),
+            "total_cost_inr": selected_hotel.get("total_cost_inr"),
+            "distance_to_attractions_km": selected_hotel.get("distance_to_attractions_km"),
+            "latitude": selected_hotel.get("latitude"),
+            "longitude": selected_hotel.get("longitude"),
+            "price_source": selected_hotel.get("price_source"),
+            "booking_url": selected_hotel.get("booking_url"),
+        } if selected_hotel else None,
+        "daily_stats": daily_stats,
+    }
 
 
 def _synthesize_days_guide(
@@ -1165,14 +1297,31 @@ async def plan_guided_trip_service(
         "experience_type": experience_type,
     }
 
+    dest_coords_dict = {"latitude": geo.latitude, "longitude": geo.longitude, "display_name": display_dest}
+    orig_coords_dict = feasibility.get("origin_coords")
+    command_center = _build_command_center_context(
+        origin_coords=orig_coords_dict,
+        destination_coords=dest_coords_dict,
+        origin_label=origin.strip() if origin and origin.strip() else feasibility.get("origin"),
+        destination_label=short_dest,
+        origin_airport=orig_primary_ap,
+        destination_airport=dest_primary_ap,
+        route_distance_km=feasibility.get("route_distance_km"),
+        selected_transport=autonomous_pkg.get("selected_transport"),
+        selected_hotel=selected_hotel,
+        days_guide=days_guide,
+    )
+
     return {
         "itinerary_generated": True,
         "feasibility": feasibility,
         "autonomous_package": autonomous_pkg,
         "bookings": booking_items,
+        "command_center": command_center,
         "trip": trip,
         "resolved_destination": display_dest,
         "short_destination": short_dest,
+        "origin_coords": orig_coords_dict,
         "destination_coords": {"latitude": geo.latitude, "longitude": geo.longitude},
         "local_greeting": get_local_destination_greeting(short_dest, gender=gender),
         "planner_profile": {
@@ -1759,10 +1908,32 @@ async def load_saved_trip_guide_service(
         user_name=user_name,
     )
     india_city_guide = get_india_city_guide(dest)
+    dest_coords_saved = (
+        {
+            "latitude": selected_hotel["latitude"],
+            "longitude": selected_hotel["longitude"],
+            "display_name": dest,
+        }
+        if selected_hotel and selected_hotel.get("latitude") is not None and selected_hotel.get("longitude") is not None
+        else None
+    )
+    command_center = _build_command_center_context(
+        origin_coords=None,
+        destination_coords=dest_coords_saved,
+        origin_label=trip.get("origin"),
+        destination_label=dest,
+        origin_airport=None,
+        destination_airport=None,
+        route_distance_km=None,
+        selected_transport=None,
+        selected_hotel=selected_hotel,
+        days_guide=days_guide,
+    )
     return {
         "trip": trip,
         "resolved_destination": dest,
         "short_destination": dest,
+        "command_center": command_center,
         "budget_breakdown": breakdown,
         "exchange_rates": fx_data.get("rates") or {"USD": 1.0},
         "fx_source": fx_data.get("source", "live"),
