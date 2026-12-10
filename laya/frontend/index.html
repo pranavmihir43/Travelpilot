@@ -381,22 +381,45 @@
               Hey! ✨ Where do you want to go? Tell me your dream place and let's discuss it!
             </p>
 
+            <div class="travel-category-cards" role="group" aria-label="Choose travel category">
+              <button id="cat-card-domestic" class="travel-cat-card is-active" type="button" data-travel-category="domestic">
+                <span class="cat-card-tag">INDIA · INR</span>
+                <h3>DOMESTIC</h3>
+                <p>Explore India — mountains, beaches, cities, heritage and hidden gems.</p>
+              </button>
+              <button id="cat-card-international" class="travel-cat-card" type="button" data-travel-category="international">
+                <span class="cat-card-tag">WORLDWIDE · INR + FX</span>
+                <h3>INTERNATIONAL</h3>
+                <p>Explore the World — countries, cultures, landscapes and global destinations.</p>
+              </button>
+            </div>
+
             <form id="step-place-form" class="blank-prompt-form">
-              <h2 class="blank-sentence">
+              <div id="intl-step1-fields" class="two-col-inputs" hidden style="margin-bottom:14px;">
+                <div class="field-group">
+                  <label for="intl-step1-country">Destination Country</label>
+                  <input id="intl-step1-country" type="text" maxlength="120" placeholder="e.g., Thailand, Japan, France, UAE, Indonesia" />
+                </div>
+                <div class="field-group">
+                  <label for="intl-step1-city">Destination City / Region</label>
+                  <input id="intl-step1-city" type="text" maxlength="150" placeholder="e.g., Bangkok, Tokyo, Paris, Dubai, Bali" />
+                </div>
+              </div>
+              <h2 id="domestic-step1-heading" class="blank-sentence">
                 <span>Plan your trip to</span>
                 <span class="blank-input-wrap">
                   <textarea
                     id="place-blank-input"
                     rows="1"
                     maxlength="4000"
-                    placeholder="Mysore, Nandi Hills, Goa — start typing for exact place matches..."
+                    placeholder="Bengaluru, Sikkim, Goa, Hampi, Munnar — Indian state, city, town, or village..."
                     required
                   ></textarea>
                 </span>
               </h2>
               <div id="place-suggestions-box" class="place-suggestions-box"></div>
-              <p class="wizard-hint">
-                Start typing any destination to pick the exact city or region (e.g., Mysore, India or Nandi Hills, Karnataka), or write up to 4,000 characters describing your ideal trip.
+              <p id="step1-category-hint" class="wizard-hint">
+                Domestic mode supports every Indian state, city, town, village, and destination in INR. Switch to INTERNATIONAL above for trips outside India.
               </p>
 
               <div class="wizard-actions-row">
@@ -585,19 +608,42 @@
               Oh, better choice! You seriously have great taste — tell me your <strong>travel dates</strong> and <strong>total budget</strong> below so we can build this together!
             </p>
 
+            <div class="travel-category-cards is-compact" role="group" aria-label="Travel category in step 2">
+              <button id="step2-cat-domestic" class="travel-cat-card is-active" type="button" data-travel-category="domestic">
+                <span class="cat-card-tag">INDIA · INR</span>
+                <h3>DOMESTIC</h3>
+              </button>
+              <button id="step2-cat-international" class="travel-cat-card" type="button" data-travel-category="international">
+                <span class="cat-card-tag">WORLDWIDE · VISA + FX</span>
+                <h3>INTERNATIONAL</h3>
+              </button>
+            </div>
+
             <form id="step-details-form" class="details-form">
               <div class="two-col-inputs">
                 <div class="field-group">
-                  <label for="plan-origin">Starting Location (optional)</label>
-                  <input id="plan-origin" type="text" maxlength="200" placeholder="e.g., Bengaluru, Mumbai, Delhi" />
+                  <label for="plan-origin">Departure City (in India)</label>
+                  <input id="plan-origin" type="text" maxlength="200" value="Bengaluru" placeholder="e.g., Bengaluru, Mumbai, Delhi" required />
                 </div>
                 <div class="field-group">
-                  <label for="plan-start-date">Travel Dates (From → To)</label>
+                  <label for="plan-start-date">Travel Dates (From → To) or Duration (Days)</label>
                   <div class="date-pair">
                     <input id="plan-start-date" type="date" required />
                     <span class="date-arrow" aria-hidden="true">→</span>
                     <input id="plan-end-date" type="date" required />
+                    <input id="plan-duration-days" type="number" min="1" max="30" placeholder="Days" title="Optional trip duration in days (auto-syncs end date)" aria-label="Trip duration in days" style="max-width:78px" />
                   </div>
+                </div>
+              </div>
+
+              <div id="intl-step2-fields" class="two-col-inputs" hidden>
+                <div class="field-group">
+                  <label for="plan-intl-country">Destination Country</label>
+                  <input id="plan-intl-country" type="text" maxlength="120" placeholder="e.g., Thailand, France, Japan, UAE" />
+                </div>
+                <div class="field-group">
+                  <label for="plan-intl-city">Destination City</label>
+                  <input id="plan-intl-city" type="text" maxlength="150" placeholder="e.g., Bangkok, Paris, Tokyo, Dubai" />
                 </div>
               </div>
 
@@ -606,8 +652,8 @@
                   <label for="plan-budget">Total Trip Budget &amp; Currency</label>
                   <div class="budget-currency-row">
                     <select id="plan-currency" aria-label="Currency">
-                      <option value="INR">INR (₹)</option>
-                      <option value="USD" selected>USD ($)</option>
+                      <option value="INR" selected>INR (₹)</option>
+                      <option value="USD">USD ($)</option>
                       <option value="EUR">EUR (€)</option>
                       <option value="GBP">GBP (£)</option>
                       <option value="JPY">JPY (¥)</option>
@@ -619,16 +665,21 @@
                       <option value="CHF">CHF (Fr)</option>
                       <option value="KRW">KRW (₩)</option>
                     </select>
-                    <input id="plan-budget" type="number" min="50" step="25" value="1200" placeholder="e.g., 1200" required />
+                    <input id="plan-budget" type="number" min="1" step="1" value="15000" placeholder="e.g., 15000" required />
                   </div>
                   <div id="live-fx-preview" class="fx-preview-line">Fetching live conversion rates...</div>
                 </div>
 
                 <div class="field-group planner-subselects">
-                  <label>Trip Style &amp; Logistics</label>
+                  <label>Travel Style, Transport, Stay &amp; Autonomous Preferences</label>
                   <div class="three-mini-selects">
+                    <select id="plan-style" aria-label="Travel style">
+                      <option value="budget">Style: Budget</option>
+                      <option value="standard" selected>Style: Standard</option>
+                      <option value="premium">Style: Premium</option>
+                    </select>
                     <select id="plan-transport" aria-label="Preferred transportation">
-                      <option value="">Transport: Flexible</option>
+                      <option value="">Transport: Auto-Select Best</option>
                       <option value="flights">Flights</option>
                       <option value="trains">Trains</option>
                       <option value="buses">Buses</option>
@@ -643,17 +694,25 @@
                       <option value="hostel">Hostel</option>
                       <option value="apartment">Apartment</option>
                     </select>
-                    <select id="plan-experience" aria-label="Experience type">
-                      <option value="balanced">Pace: Balanced</option>
-                      <option value="relaxed">Relaxed</option>
-                      <option value="packed">Action-Packed</option>
-                      <option value="cultural">Cultural Immersion</option>
-                      <option value="adventure">Adventure</option>
-                      <option value="romantic">Romantic</option>
+                    <select id="plan-dietary" aria-label="Dietary preference">
+                      <option value="">Diet: Any</option>
+                      <option value="vegetarian">Vegetarian</option>
+                      <option value="vegan">Vegan</option>
+                      <option value="jain">Jain</option>
+                      <option value="halal">Halal</option>
+                    </select>
+                    <select id="plan-priority" aria-label="Optimization priority">
+                      <option value="auto" selected>Optimize: Auto (Smart)</option>
+                      <option value="best_value">Best Value for Money</option>
+                      <option value="cheapest">Cheapest Feasible</option>
+                      <option value="most_comfortable">Most Comfortable in Budget</option>
                     </select>
                   </div>
+                  <input id="plan-experience" type="hidden" value="balanced" />
                 </div>
               </div>
+
+              <div id="step2-feasibility-panel" class="feasibility-panel" aria-live="polite" hidden></div>
 
               <div class="companion-picker-block">
                 <span class="companion-label">Travel Preferences (select all that inspire you)</span>
@@ -702,9 +761,10 @@
                     <option value="other">Other</option>
                   </select>
                 </label>
+                <button id="check-feasibility-btn" class="btn-outline-sm" type="button">🔍 Check Budget Feasibility</button>
                 <button id="plan-submit-btn" class="btn-search-cta btn-ai-generate" type="submit">
                   <span class="btn-spinner" aria-hidden="true"></span>
-                  <span class="btn-label">✨ Generate My Trip →</span>
+                  <span class="btn-label">✨ Validate &amp; Generate Trip →</span>
                 </button>
               </div>
             </form>
@@ -770,7 +830,9 @@
             </form>
           </details>
 
+          <section id="guide-feasibility-panel" class="panel-card feasibility-panel" aria-live="polite" hidden></section>
           <div id="guide-budget-strip" class="budget-pill-strip"></div>
+          <section id="guide-autonomous-dashboard" class="panel-card autonomous-dashboard" aria-live="polite" hidden></section>
           <section id="guide-budget-optimizer" class="panel-card budget-optimizer-panel" aria-live="polite" hidden></section>
           <section id="guide-transport-recs" class="panel-card transport-recs-card" hidden></section>
           <div id="guide-weather-strip" class="weather-strip"></div>
@@ -1093,10 +1155,12 @@
         <span id="ai-gen-pct" class="ai-gen-pct">0%</span>
       </div>
       <ul class="ai-gen-steps" aria-hidden="true">
-        <li class="is-active" data-stage="0">Preferences</li>
-        <li data-stage="1">Destinations</li>
-        <li data-stage="2">Optimization</li>
-        <li data-stage="3">Itinerary</li>
+        <li class="is-active" data-stage="0">Transportation</li>
+        <li data-stage="1">Hotels</li>
+        <li data-stage="2">Restaurants</li>
+        <li data-stage="3">Attractions</li>
+        <li data-stage="4">Budget</li>
+        <li data-stage="5">Itinerary</li>
       </ul>
     </div>
   </div>
@@ -1109,7 +1173,7 @@
   <script src="/static/js/travelMap3d.js?v=20261208-dark-nature-v1"></script>
   <script src="/static/js/discoveryMap.js?v=20261209-global-v1"></script>
   <script src="/static/js/editorialMotion.js?v=20261208-dark-nature-v1"></script>
-  <script src="/static/js/api.js?v=20261209-global-v1"></script>
-  <script src="/static/js/app.js?v=20261209-global-v1"></script>
+  <script src="/static/js/api.js?v=20261210-auto-v1"></script>
+  <script src="/static/js/app.js?v=20261210-auto-v1"></script>
 </body>
 </html>

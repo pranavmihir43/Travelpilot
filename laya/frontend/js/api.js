@@ -86,9 +86,23 @@ window.LayaAPI = (function () {
     getHiddenGems: (params) => request(`/api/discovery/hidden-gems?${qs(params)}`),
     getWeather: (params) => request(`/api/weather?${qs(params)}`),
 
-    // AI Tourist Guide
+    // AI Tourist Guide & Feasibility
+    checkFeasibility: (payload) =>
+      request("/api/budget/feasibility", { method: "POST", body: JSON.stringify(payload) }),
     planGuidedTrip: (payload) =>
       request("/api/agent/plan", { method: "POST", body: JSON.stringify(payload) }),
+    getTripBookings: (tripId, userId) =>
+      request(`/api/trips/${encodeURIComponent(tripId)}/bookings?${qs({ user_id: userId })}`),
+    approveTripBookings: (tripId, payload) =>
+      request(`/api/trips/${encodeURIComponent(tripId)}/bookings/approve`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    confirmTripBooking: (tripId, bookingId, payload) =>
+      request(`/api/trips/${encodeURIComponent(tripId)}/bookings/${encodeURIComponent(bookingId)}/confirm`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
     chatWithGuide: (payload) =>
       request("/api/agent/chat", { method: "POST", body: JSON.stringify(payload) }),
     interpretVoiceCommand: (message, context = {}) =>

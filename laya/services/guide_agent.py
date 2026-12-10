@@ -26,10 +26,13 @@ from laya.db.operations import (
 )
 from laya.models import GeoLocation, ItineraryItem
 from laya.services.airports import resolve_airports_for_place
+from laya.services.autonomous_agent import build_autonomous_trip_package
+from laya.services.booking_orchestrator import propose_trip_bookings
 from laya.services.budget import (
     compute_smart_budget_allocation,
     make_expense_entry,
 )
+from laya.services.feasibility import evaluate_trip_feasibility
 from laya.services.currency import (
     convert_amount,
     currency_symbol,
@@ -771,8 +774,9 @@ def _build_guide_summary_message(
 async def plan_guided_trip_service(
     *,
     place_query: str,
-    start_date_str: str,
-    end_date_str: str,
+    start_date_str: str | None = None,
+    end_date_str: str | None = None,
+    duration_days: int | None = None,
     total_budget: float,
     currency: str = "USD",
     travellers: int = 2,
@@ -782,6 +786,12 @@ async def plan_guided_trip_service(
     bounding_box: list[float] | None = None,
     resolved_label: str | None = None,
     origin: str | None = None,
+    travel_category: str | None = None,
+    destination_country: str | None = None,
+    destination_city: str | None = None,
+    travel_style: str = "standard",
+    dietary_preferences: list[str] | None = None,
+    optimization_priority: str | None = None,
     preferences: list[str] | None = None,
     preferred_transport: str | None = None,
     accommodation_preference: str | None = None,
@@ -791,14 +801,25 @@ async def plan_guided_trip_service(
     gender: str = "neutral",
     db: Database[Any] | None = None,
 ) -> dict[str, Any]:
-    """Run the AI Smart Trip Planner and persist trip, itinerary & smart budget in MongoDB."""
+    """Validate budget feasibility first, then run autonomous optimization & persist trip."""
     clean_query = place_query.strip()
-    if not clean_query:
+    if not clean_query and not (destination_city and destination_country):
         raise ValueError("Please tell me where you want to plan your trip.")
+    if destination_city and destination_country and not clean_query:
+        clean_query = f"{destination_city.strip()}, {destination_country.strip()}"
 
     curr = normalize_currency(currency)
-    start_dt = date.fromisoformat(start_date_str.strip())
-    end_dt = date.fromisoformat(end_date_str.strip())
+    start_dt = (
+        date.fromisoformat(start_date_str.strip())
+        if start_date_str and start_date_str.strip()
+        else (date.today() + timedelta(days=7))
+    )
+    if end_date_str and end_date_str.strip():
+        end_dt = date.fromisoformat(end_date_str.strip())
+    elif duration_days and int(duration_days) >= 1:
+        end_dt = start_dt + timedelta(days=int(duration_days) - 1)
+    else:
+        end_dt = start_dt + timedelta(days=2)
     if end_dt < start_dt:
         raise ValueError("End date must be on or after start date.")
 
@@ -815,6 +836,90 @@ async def plan_guided_trip_service(
     hotel_type_pref = (accommodation_preference or parsed["hotel_type"] or "").strip().lower() or None
     if hotel_type_pref == "any":
         hotel_type_pref = None
+    inferred_style = travel_style
+    if travel_style == "standard" and hotel_type_pref in {"budget", "hostel"}:
+        inferred_style = "budget"
+    elif travel_style == "standard" and (hotel_type_pref == "luxury" or "luxury" in {x.lower() for x in pref_list}):
+        inferred_style = "premium"
+
+    # Resolve destination coordinates upfront so existing monkeypatches work uniformly
+    pre_lat, pre_lon, pre_label = latitude, longitude, resolved_label
+    if pre_lat is None or pre_lon is None:
+        resolved_dest_geo = await geocode_destination(clean_query)
+        pre_lat = resolved_dest_geo.latitude
+        pre_lon = resolved_dest_geo.longitude
+        pre_label = pre_label or resolved_dest_geo.display_name
+
+    # Step 1: Mandatory backend feasibility validation BEFORE itinerary creation
+    feasibility = await evaluate_trip_feasibility(
+        travel_category=travel_category,
+        origin=origin,
+        destination=clean_query,
+        destination_country=destination_country,
+        destination_city=destination_city,
+        start_date=start_dt,
+        end_date=end_dt,
+        travellers=travellers,
+        travel_style=inferred_style,
+        total_budget=float(total_budget),
+        currency=curr,
+        preferred_transport=preferred_transport,
+        latitude=pre_lat,
+        longitude=pre_lon,
+        resolved_label=pre_label,
+    )
+
+    if not feasibility["itinerary_allowed"]:
+        driver_lines = ", ".join(
+            f"{d['label']} (~₹{d['min_inr']:,})" for d in feasibility.get("main_shortfall_drivers", [])
+        )
+        alt_lines = "\n".join(f"- {a}" for a in feasibility.get("alternatives", []))
+        insufficient_msg = (
+            f"**{feasibility['headline']}**\n\n"
+            f"- **Available budget:** ₹{feasibility['available_budget_inr']:,}\n"
+            f"- **Estimated minimum realistic budget:** ₹{feasibility['minimum_realistic_budget_inr']:,}\n"
+            f"- **Recommended comfortable budget:** ₹{feasibility['recommended_budget_inr']:,}\n"
+            f"- **Budget shortfall:** ₹{feasibility['shortfall_inr']:,}\n"
+            + (f"- **Primary cost drivers:** {driver_lines}\n" if driver_lines else "")
+            + f"\nLaya will not generate a fake itinerary for an unaffordable trip. Realistic alternatives:\n{alt_lines}"
+        )
+        return {
+            "itinerary_generated": False,
+            "feasibility": feasibility,
+            "trip": None,
+            "resolved_destination": feasibility["destination"],
+            "short_destination": feasibility["destination_city"],
+            "destination_coords": None,
+            "local_greeting": get_local_destination_greeting(feasibility["destination_city"], gender=gender),
+            "planner_profile": {
+                "origin": origin.strip() if origin and origin.strip() else None,
+                "travel_category": feasibility["travel_category"],
+                "travel_style": feasibility["travel_style"],
+                "preferences": pref_list,
+                "preferred_transport": preferred_transport,
+                "accommodation_preference": hotel_type_pref,
+                "experience_type": experience_type,
+            },
+            "transport_recommendations": {
+                "origin": origin.strip() if origin and origin.strip() else None,
+                "preferred_mode": preferred_transport or "flexible",
+                "origin_airport": feasibility["provider_diagnostics"]["airports"].get("origin"),
+                "destination_airport": feasibility["provider_diagnostics"]["airports"].get("destination"),
+            },
+            "budget_breakdown": None,
+            "exchange_rates": None,
+            "fx_source": feasibility["exchange_rate_source"],
+            "weather": {"days": []},
+            "weather_advice": "",
+            "hotels": [],
+            "itinerary": None,
+            "days_guide": [],
+            "map_waypoints": [],
+            "guide_message": insufficient_msg,
+            "india_city_guide": None,
+            "suggested_prompts": [],
+        }
+
     cuisine_pref = parsed["cuisine"]
     if not cuisine_pref and any(p.lower() in {"food exploration", "food"} for p in pref_list):
         cuisine_pref = None  # Keep broad local dining matches
@@ -826,9 +931,14 @@ async def plan_guided_trip_service(
         destination=resolved_label or clean_query,
         preferences=pref_list,
         preferred_transport=preferred_transport,
-        accommodation_preference=hotel_type_pref,
+        accommodation_preference=("budget" if feasibility["outcome"] == "tight_budget" else hotel_type_pref),
         travellers=travellers,
     )
+    breakdown["feasibility_outcome"] = feasibility["outcome"]
+    breakdown["minimum_realistic_budget_inr"] = feasibility["minimum_realistic_budget_inr"]
+    breakdown["recommended_budget_inr"] = feasibility["recommended_budget_inr"]
+    breakdown["estimated_total_cost_inr"] = feasibility["estimated_total_cost_inr"]
+    breakdown["travel_category"] = feasibility["travel_category"]
 
     # Fetch live FX rates relative to USD for real multi-currency conversion
     try:
@@ -948,64 +1058,45 @@ async def plan_guided_trip_service(
     )
 
     hotels = list(hotels_res.get("hotels") or [])
-    selected_hotel = hotels[0] if hotels else None
     weather_days = list(weather_obj.get("days") or [])
 
-    items: list[ItineraryItem] = []
-    if selected_hotel:
-        items.append(
-            ItineraryItem(
-                day_number=1,
-                date=start_dt.isoformat(),
-                time_slot="stay",
-                item_type="hotel",
-                title=_clip(selected_hotel["name"], 450) or "Recommended Stay",
-                location=_clip(selected_hotel.get("address") or display_dest, 1500),
-                notes=_clip(f"Suggested base stay ({selected_hotel.get('source', 'live')})", 1500),
-                details=selected_hotel,
-            )
-        )
+    # Step 2: Autonomous joint optimization of transport, hotel, meals, open-day attractions & legs
+    autonomous_pkg = await build_autonomous_trip_package(
+        origin=origin.strip() if origin and origin.strip() else short_dest,
+        destination=display_dest,
+        start_dt=start_dt,
+        end_dt=end_dt,
+        travellers=travellers,
+        feasibility=feasibility,
+        hotels=hotels,
+        restaurants=restaurants,
+        places=places,
+        weather_days=weather_days,
+        usd_rates=usd_rates,
+        dietary_preferences=dietary_preferences,
+        optimization_priority=optimization_priority,
+    )
+    selected_hotel = autonomous_pkg.get("selected_hotel") or (hotels[0] if hotels else None)
+    days_guide = list(autonomous_pkg.get("days_guide") or [])
 
-    p_idx = 0
-    r_idx = 0
-    for day_offset in range(num_days):
-        day_num = day_offset + 1
-        curr_date = (start_dt + timedelta(days=day_offset)).isoformat()
-        for slot in ("morning", "afternoon"):
-            if p_idx < len(places):
-                pl = places[p_idx]
-                p_idx += 1
-                items.append(
-                    ItineraryItem(
-                        day_number=day_num,
-                        date=curr_date,
-                        time_slot=slot,
-                        item_type="place",
-                        title=_clip(pl["name"], 450) or "Local Landmark",
-                        location=_clip(pl.get("address") or display_dest, 1500),
-                        notes=_clip(
-                            pl.get("description") or f"Category: {pl.get('category', 'attraction')}",
-                            3500,
-                        ),
-                        details=pl,
-                    )
-                )
-        if r_idx < len(restaurants):
-            rest = restaurants[r_idx]
-            r_idx += 1
+    items: list[ItineraryItem] = []
+    for day in days_guide:
+        dnum = int(day.get("day_number") or 1)
+        ddate = day.get("date")
+        for st in day.get("stops") or []:
+            stype = str(st.get("item_type") or "place")
+            if stype not in {"hotel", "place", "restaurant", "note", "transport"}:
+                stype = "note"
             items.append(
                 ItineraryItem(
-                    day_number=day_num,
-                    date=curr_date,
-                    time_slot="evening",
-                    item_type="restaurant",
-                    title=_clip(rest["name"], 450) or "Local Restaurant",
-                    location=_clip(rest.get("address") or display_dest, 1500),
-                    notes=_clip(
-                        f"Cuisine: {rest['cuisine']}" if rest.get("cuisine") else "Local dining",
-                        1500,
-                    ),
-                    details=rest,
+                    day_number=dnum,
+                    date=ddate,
+                    time_slot=str(st.get("time_slot") or "flexible")[:30],
+                    item_type=stype,
+                    title=_clip(st.get("title"), 450) or "Itinerary Stop",
+                    location=_clip(st.get("address") or display_dest, 1500),
+                    notes=_clip(st.get("guide_tip") or st.get("selection_reason"), 3500),
+                    details=st,
                 )
             )
 
@@ -1022,13 +1113,15 @@ async def plan_guided_trip_service(
     )
 
     weather_advice = _build_weather_advice(weather_days, short_dest)
-    days_guide = _synthesize_days_guide(
-        destination=short_dest,
-        itinerary=itinerary,
-        weather_days=weather_days,
-        budget_breakdown=breakdown,
-    )
     map_waypoints = _extract_map_waypoints(days_guide)
+    booking_items = propose_trip_bookings(
+        trip_id=str(trip["trip_id"]),
+        user_id=user_id,
+        destination=short_dest,
+        package=autonomous_pkg,
+        db=db,
+    )
+    autonomous_pkg["booking_items"] = booking_items
     save_trip_budget_doc(
         str(trip["trip_id"]),
         user_id,
@@ -1043,7 +1136,7 @@ async def plan_guided_trip_service(
         },
         db=db,
     )
-    guide_message = _build_guide_summary_message(
+    guide_message = f"**{feasibility['headline']}**\n\n" + _build_guide_summary_message(
         destination=display_dest,
         breakdown=breakdown,
         weather_advice=weather_advice,
@@ -1073,6 +1166,10 @@ async def plan_guided_trip_service(
     }
 
     return {
+        "itinerary_generated": True,
+        "feasibility": feasibility,
+        "autonomous_package": autonomous_pkg,
+        "bookings": booking_items,
         "trip": trip,
         "resolved_destination": display_dest,
         "short_destination": short_dest,
@@ -1080,6 +1177,8 @@ async def plan_guided_trip_service(
         "local_greeting": get_local_destination_greeting(short_dest, gender=gender),
         "planner_profile": {
             "origin": origin.strip() if origin and origin.strip() else None,
+            "travel_category": feasibility["travel_category"],
+            "travel_style": feasibility["travel_style"],
             "preferences": pref_list,
             "preferred_transport": preferred_transport,
             "accommodation_preference": hotel_type_pref,

@@ -50,13 +50,14 @@ class LoginRequest(BaseModel):
 
 
 class AgentPlanRequest(BaseModel):
-    """Two-step guided trip request: place(s) + dates & budget."""
+    """Guided trip request with Domestic/International category, style & feasibility validation."""
 
     model_config = ConfigDict(extra="forbid")
 
-    place_query: str = Field(..., min_length=1, max_length=4000)
-    start_date: str = Field(..., min_length=8, max_length=32)
-    end_date: str = Field(..., min_length=8, max_length=32)
+    place_query: str = Field(default="", max_length=4000)
+    start_date: str | None = Field(default=None, max_length=32)
+    end_date: str | None = Field(default=None, max_length=32)
+    duration_days: int | None = Field(default=None, ge=1, le=60)
     total_budget: float = Field(..., gt=0.0, le=100_000_000.0)
     currency: str = Field(default="USD", min_length=3, max_length=10)
     travellers: int = Field(default=2, ge=1, le=50)
@@ -66,6 +67,12 @@ class AgentPlanRequest(BaseModel):
     bounding_box: list[float] | None = None
     resolved_label: str | None = Field(default=None, max_length=500)
     origin: str | None = Field(default=None, max_length=200)
+    travel_category: Literal["domestic", "international"] | None = None
+    destination_country: str | None = Field(default=None, max_length=120)
+    destination_city: str | None = Field(default=None, max_length=150)
+    travel_style: Literal["budget", "standard", "premium"] = "standard"
+    dietary_preferences: list[str] = Field(default_factory=list, max_length=8)
+    optimization_priority: Literal["cheapest", "best_value", "most_comfortable"] | None = None
     preferences: list[str] = Field(default_factory=list, max_length=12)
     preferred_transport: str | None = Field(default=None, max_length=40)
     accommodation_preference: str | None = Field(default=None, max_length=40)
@@ -269,3 +276,44 @@ class PlacesAskRequest(BaseModel):
     radius_km: float | None = Field(default=None, ge=1.0, le=80.0)
     bbox: list[float] | None = Field(default=None, min_length=4, max_length=4)
     page_size: int = Field(default=20, ge=1, le=30)
+
+
+class TravelFeasibilityRequest(BaseModel):
+    """Validated Domestic or International travel budget feasibility check."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    travel_category: Literal["domestic", "international"] | None = None
+    origin: str | None = Field(default=None, max_length=200)
+    destination: str = Field(default="", max_length=400)
+    destination_country: str | None = Field(default=None, max_length=120)
+    destination_city: str | None = Field(default=None, max_length=150)
+    start_date: str = Field(..., min_length=8, max_length=32)
+    end_date: str = Field(..., min_length=8, max_length=32)
+    travellers: int = Field(default=1, ge=1, le=50)
+    travel_style: Literal["budget", "standard", "premium"] = "standard"
+    total_budget: float = Field(..., gt=0.0, le=100_000_000.0)
+    currency: str = Field(default="INR", min_length=3, max_length=10)
+    preferred_transport: str | None = Field(default="flexible", max_length=40)
+    latitude: float | None = None
+    longitude: float | None = None
+    resolved_label: str | None = Field(default=None, max_length=500)
+
+
+class BookingApprovalRequest(BaseModel):
+    """Explicit user approval to proceed with selected trip bookings or supplier links."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    booking_ids: list[str] = Field(default_factory=list, max_length=25)
+    approved: bool = False
+    user_id: str | None = Field(default=None, max_length=128)
+
+
+class BookingConfirmRequest(BaseModel):
+    """Record a genuine supplier confirmation reference after checkout."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider_reference: str = Field(..., min_length=4, max_length=128)
+    user_id: str | None = Field(default=None, max_length=128)

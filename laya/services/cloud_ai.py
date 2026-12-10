@@ -152,8 +152,22 @@ async def curate_places_with_ai(
     destination: str,
     preferences: list[str] | None = None,
     days: int = 3,
+    budget_feasibility: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Curate and route-optimize *only real retrieved attractions* using OpenAI when configured."""
+    if budget_feasibility and not budget_feasibility.get("itinerary_allowed", True):
+        return {
+            "ai_provider": "feasibility_guard",
+            "used_openai": False,
+            "destination": destination,
+            "summary": budget_feasibility.get("headline", "Your budget is currently insufficient for this trip."),
+            "recommended_place_ids": [],
+            "hidden_gem_ids": [],
+            "day_plans": [],
+            "optimized_route": [],
+            "cost_saving_suggestions": list(budget_feasibility.get("alternatives") or []),
+        }
+
     if not places:
         return {
             "ai_provider": "none",
@@ -192,14 +206,27 @@ async def curate_places_with_ai(
 
     system_prompt = (
         "You are Laya's travel curator. Use ONLY the provided real attractions list. "
-        "NEVER invent new places or alter place_id values. Return strict JSON with keys: "
+        "NEVER invent new places, alter place_id values, invent prices, or override the backend budget feasibility result. "
+        "Return strict JSON with keys: "
         "summary (string), recommended_place_ids (array of place_id), hidden_gem_ids (array of place_id), "
-        "day_plans (array of {day_number, theme, place_ids}). Optimize visiting order geographically."
+        "day_plans (array of {day_number, theme, place_ids}), cost_saving_suggestions (array of strings). Optimize visiting order geographically."
     )
     user_payload = {
         "destination": destination,
         "days": max(1, min(10, int(days))),
         "preferences": preferences or [],
+        "verified_budget_feasibility": (
+            {
+                "outcome": budget_feasibility.get("outcome"),
+                "available_budget_inr": budget_feasibility.get("available_budget_inr"),
+                "minimum_realistic_budget_inr": budget_feasibility.get("minimum_realistic_budget_inr"),
+                "recommended_budget_inr": budget_feasibility.get("recommended_budget_inr"),
+                "travel_category": budget_feasibility.get("travel_category"),
+                "travel_style": budget_feasibility.get("travel_style"),
+            }
+            if budget_feasibility
+            else None
+        ),
         "available_attractions": catalog,
     }
 

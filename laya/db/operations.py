@@ -18,6 +18,8 @@ from laya.db.connection import (
     get_database,
 )
 from laya.models import (
+    BookingDocument,
+    BookingStatus,
     HotelResult,
     HotelSearchDocument,
     HotelSearchInput,
@@ -868,3 +870,161 @@ def list_favorite_destinations(
         return [doc for doc in (_serialize_document(d) for d in cursor) if doc is not None]
     except PyMongoError as exc:
         raise DatabaseOperationError(f"Failed to list saved destinations: {_sanitize_error(exc)}") from exc
+
+
+def save_booking_proposal(
+    *,
+    booking_id: str | None = None,
+    user_id: str,
+    trip_id: str,
+    booking_type: str,
+    provider: str,
+    amount: float,
+    status: BookingStatus = BookingStatus.PENDING_PROVIDER,
+    provider_reference: str | None = None,
+    workflow_meta: dict[str, Any] | None = None,
+    db: Database[Any] | None = None,
+) -> dict[str, Any]:
+    """Validate via `BookingDocument` and persist a booking record + workflow metadata."""
+    clean_user = _require_non_empty(user_id, "user_id")
+    clean_trip = _require_non_empty(trip_id, "trip_id")
+    database = db if db is not None else get_database()
+    ensure_user(clean_user, db=database)
+
+    doc_kwargs: dict[str, Any] = {
+        "user_id": clean_user,
+        "trip_id": clean_trip,
+        "booking_type": booking_type.strip(),
+        "provider": provider.strip(),
+        "amount": max(1.0, float(amount)),
+        "status": status,
+        "provider_reference": provider_reference,
+    }
+    if booking_id:
+        doc_kwargs["booking_id"] = booking_id.strip()
+
+    model = BookingDocument(**doc_kwargs)
+    raw_doc = model.model_dump()
+    raw_doc["status"] = model.status.value
+    payload, update_doc, now = _prepare_upsert_update(raw_doc, strip_keys=("booking_id",))
+    update_doc["$setOnInsert"]["booking_id"] = model.booking_id
+
+    try:
+        saved = database["bookings"].find_one_and_update(
+            {"booking_id": model.booking_id},
+            update_doc,
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        if workflow_meta is not None:
+            meta_payload, meta_update, _ = _prepare_upsert_update(
+                {**workflow_meta, "booking_id": model.booking_id, "trip_id": clean_trip, "user_id": clean_user}
+            )
+            database["trip_booking_plans"].find_one_and_update(
+                {"booking_id": model.booking_id},
+                meta_update,
+                upsert=True,
+                return_document=ReturnDocument.AFTER,
+            )
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to save booking proposal: {_sanitize_error(exc)}") from exc
+
+    merged = dict(_serialize_document(saved) or _serialize_document({**payload, "created_at": now}) or {})
+    if workflow_meta:
+        merged.update({k: v for k, v in workflow_meta.items() if k not in merged})
+    return merged
+
+
+def get_trip_bookings(
+    trip_id: str,
+    *,
+    user_id: str | None = None,
+    db: Database[Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Return booking records enriched with supplier workflow metadata for a trip."""
+    clean_trip = _require_non_empty(trip_id, "trip_id")
+    query: dict[str, Any] = {"trip_id": clean_trip}
+    if user_id and user_id.strip():
+        query["user_id"] = user_id.strip()
+
+    database = db if db is not None else get_database()
+    try:
+        rows = [_serialize_document(d) for d in database["bookings"].find(query)]
+        meta_rows = {
+            m.get("booking_id"): _serialize_document(m)
+            for m in database["trip_booking_plans"].find({"trip_id": clean_trip})
+        }
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to retrieve trip bookings: {_sanitize_error(exc)}") from exc
+
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if not row:
+            continue
+        meta = meta_rows.get(row.get("booking_id")) or {}
+        combined = {**meta, **row}
+        out.append(combined)
+    return out
+
+
+def update_booking_status(
+    booking_id: str,
+    *,
+    trip_id: str,
+    user_id: str | None = None,
+    status: BookingStatus,
+    provider_reference: str | None = None,
+    workflow_updates: dict[str, Any] | None = None,
+    db: Database[Any] | None = None,
+) -> dict[str, Any]:
+    """Update booking status strictly enforcing `BookingDocument` confirmation invariants."""
+    clean_bid = _require_non_empty(booking_id, "booking_id")
+    clean_trip = _require_non_empty(trip_id, "trip_id")
+    database = db if db is not None else get_database()
+
+    existing = database["bookings"].find_one({"booking_id": clean_bid, "trip_id": clean_trip})
+    if not existing:
+        raise RecordNotFoundError(f"Booking '{clean_bid}' was not found for trip '{clean_trip}'.")
+    if user_id and str(existing.get("user_id")) != user_id.strip():
+        raise ValueError("You do not have permission to modify this booking.")
+
+    validated = BookingDocument(
+        booking_id=clean_bid,
+        user_id=str(existing["user_id"]),
+        trip_id=clean_trip,
+        booking_type=str(existing["booking_type"]),
+        provider=str(existing["provider"]),
+        amount=float(existing["amount"]),
+        status=status,
+        provider_reference=provider_reference or existing.get("provider_reference"),
+        created_at=existing.get("created_at") or utc_now(),
+        updated_at=utc_now(),
+    )
+    try:
+        updated = database["bookings"].find_one_and_update(
+            {"booking_id": clean_bid, "trip_id": clean_trip},
+            {
+                "$set": {
+                    "status": validated.status.value,
+                    "provider_reference": validated.provider_reference,
+                    "updated_at": validated.updated_at,
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if workflow_updates:
+            _, meta_upd, _ = _prepare_upsert_update(
+                {**workflow_updates, "booking_id": clean_bid, "trip_id": clean_trip, "user_id": validated.user_id}
+            )
+            database["trip_booking_plans"].find_one_and_update(
+                {"booking_id": clean_bid},
+                meta_upd,
+                upsert=True,
+                return_document=ReturnDocument.AFTER,
+            )
+        meta_doc = _serialize_document(database["trip_booking_plans"].find_one({"booking_id": clean_bid})) or {}
+    except PyMongoError as exc:
+        raise DatabaseOperationError(f"Failed to update booking: {_sanitize_error(exc)}") from exc
+
+    merged = {**meta_doc, **(_serialize_document(updated) or {})}
+    return merged

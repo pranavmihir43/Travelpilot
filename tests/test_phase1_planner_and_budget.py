@@ -100,9 +100,9 @@ def test_enhanced_planner_day_regeneration_and_expense_tracking(
         json={
             "place_query": "Sikkim, India",
             "origin": "Bengaluru",
-            "start_date": "2026-12-10",
-            "end_date": "2026-12-11",
-            "total_budget": 15000,
+            "start_date": (date.today() + timedelta(days=5)).isoformat(),
+            "end_date": (date.today() + timedelta(days=6)).isoformat(),
+            "total_budget": 42000,
             "currency": "INR",
             "travellers": 2,
             "travelling_with": "friends",
@@ -139,11 +139,11 @@ def test_enhanced_planner_day_regeneration_and_expense_tracking(
     # Log expense & trigger budget alert
     exp = client.post(
         f"/api/trips/{trip_id}/budget/expenses",
-        json={"category": "food", "title": "Group Dinner", "amount": 13000, "day_number": 1, "paid_by": "Shashank"},
+        json={"category": "food", "title": "Group Dinner", "amount": 36000, "day_number": 1, "paid_by": "Shashank"},
     )
     assert exp.status_code == 201
     exp_budget = exp.json()["budget"]
-    assert exp_budget["total_actual"] == 13000
+    assert exp_budget["total_actual"] == 36000
     assert exp_budget["alerts"]
     expense_id = exp_budget["expenses"][0]["expense_id"]
 

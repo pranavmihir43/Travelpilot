@@ -2362,6 +2362,183 @@ select option {
   color: var(--gold-light);
 }
 
+/* ==================== DOMESTIC / INTERNATIONAL & FEASIBILITY PANEL ==================== */
+.travel-category-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.travel-category-cards.is-compact {
+  margin-bottom: 14px;
+}
+
+.travel-cat-card {
+  text-align: left;
+  background: var(--bg-main);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 16px 18px;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s ease;
+}
+
+.travel-cat-card:hover {
+  border-color: var(--accent-emerald);
+}
+
+.travel-cat-card.is-active {
+  background: rgba(54, 169, 130, 0.14);
+  border-color: var(--accent-emerald);
+  box-shadow: 0 0 0 1px rgba(54, 169, 130, 0.35);
+}
+
+.travel-cat-card h3 {
+  margin: 6px 0 4px;
+  font-size: 1.08rem;
+  letter-spacing: 0.08em;
+  color: var(--text-primary);
+}
+
+.travel-cat-card p {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
+
+.cat-card-tag {
+  font-size: 0.68rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--gold-light);
+}
+
+.feasibility-panel {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 18px 20px;
+  margin: 14px 0;
+  color: var(--text-primary);
+}
+
+.feasibility-panel.status-not_feasible {
+  border-color: #e06c65;
+  background: rgba(224, 108, 101, 0.08);
+}
+
+.feasibility-panel.status-tight_budget {
+  border-color: var(--gold);
+  background: rgba(198, 166, 107, 0.1);
+}
+
+.feasibility-panel.status-feasible {
+  border-color: var(--accent-emerald);
+  background: rgba(54, 169, 130, 0.09);
+}
+
+.feasibility-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.feasibility-status-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.feasibility-status-badge.status-not_feasible {
+  background: rgba(224, 108, 101, 0.2);
+  color: #f6b3ae;
+  border: 1px solid #e06c65;
+}
+
+.feasibility-status-badge.status-tight_budget {
+  background: rgba(198, 166, 107, 0.2);
+  color: var(--gold-light);
+  border: 1px solid var(--gold);
+}
+
+.feasibility-status-badge.status-feasible {
+  background: rgba(54, 169, 130, 0.2);
+  color: #7ee3be;
+  border: 1px solid var(--accent-emerald);
+}
+
+.feasibility-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.feasibility-kpi-box {
+  background: var(--bg-main);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+
+.feasibility-kpi-box span {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.feasibility-kpi-box strong {
+  display: block;
+  margin-top: 3px;
+  font-size: 1rem;
+  color: var(--text-primary);
+}
+
+.feasibility-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 10px;
+  font-size: 0.82rem;
+}
+
+.feasibility-table th,
+.feasibility-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+.feasibility-table th {
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 0.74rem;
+  text-transform: uppercase;
+}
+
+.feasibility-visa-box,
+.feasibility-alt-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--bg-main);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+}
+
+@media (max-width: 720px) {
+  .travel-category-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ==================== RESPONSIVE BREAKPOINTS ==================== */
 @media (max-width: 1080px) {
   .editorial-globe-grid {
@@ -2402,4 +2579,255 @@ select option {
   .day-photo-banner {
     block-size: 118px;
   }
+}
+
+/* ==================== AUTONOMOUS COMPLETE TRIP & BOOKING DASHBOARD ==================== */
+.three-mini-selects {
+  flex-wrap: wrap;
+}
+
+.autonomous-dashboard {
+  margin: 18px 0 22px;
+  padding: 20px 22px;
+  background: var(--bg-secondary, #172923);
+  border: 1px solid rgba(54, 169, 130, 0.32);
+  border-radius: var(--radius-md, 14px);
+}
+
+.auto-dash-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.auto-dash-kicker {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #c6a66b;
+  margin-bottom: 4px;
+}
+
+.auto-dash-head h3 {
+  margin: 0;
+  font-size: 1.25rem;
+  color: #f1f0e8;
+}
+
+.auto-dash-sub {
+  margin: 4px 0 0;
+  font-size: 0.86rem;
+  color: #a0b1a6;
+}
+
+.auto-priority-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: rgba(54, 169, 130, 0.16);
+  border: 1px solid rgba(54, 169, 130, 0.45);
+  color: #36a982;
+}
+
+.auto-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.auto-service-card {
+  background: var(--bg-card, #20382f);
+  border: 1px solid rgba(241, 240, 232, 0.12);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.auto-service-card h4 {
+  margin: 0;
+  font-size: 0.98rem;
+  color: #f1f0e8;
+}
+
+.auto-service-type {
+  font-size: 0.7rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: #c6a66b;
+}
+
+.auto-service-price {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: #36a982;
+}
+
+.auto-service-reason {
+  margin: 2px 0 0;
+  font-size: 0.81rem;
+  line-height: 1.45;
+  color: #d6ddd8;
+}
+
+.auto-service-meta {
+  font-size: 0.76rem;
+  color: #a0b1a6;
+}
+
+.auto-source-tag {
+  display: inline-block;
+  font-size: 0.7rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(16, 28, 24, 0.7);
+  border: 1px solid rgba(198, 166, 107, 0.35);
+  color: #c6a66b;
+  width: fit-content;
+}
+
+.booking-workflow-box {
+  background: rgba(16, 28, 24, 0.65);
+  border: 1px solid rgba(198, 166, 107, 0.3);
+  border-radius: 12px;
+  padding: 16px 18px;
+}
+
+.booking-workflow-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.booking-workflow-head h4 {
+  margin: 0;
+  font-size: 1rem;
+  color: #f1f0e8;
+}
+
+.booking-workflow-note {
+  margin: 4px 0 10px;
+  font-size: 0.8rem;
+  color: #a0b1a6;
+}
+
+.booking-items-list {
+  display: grid;
+  gap: 10px;
+}
+
+.booking-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 11px 13px;
+  background: #20382f;
+  border: 1px solid rgba(241, 240, 232, 0.1);
+  border-radius: 10px;
+}
+
+.booking-row-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1;
+  min-width: 220px;
+}
+
+.booking-row-left input[type="checkbox"] {
+  margin-top: 3px;
+  accent-color: #36a982;
+}
+
+.booking-row-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #f1f0e8;
+}
+
+.booking-row-meta {
+  font-size: 0.78rem;
+  color: #a0b1a6;
+  margin-top: 2px;
+}
+
+.booking-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.booking-status-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(160, 177, 166, 0.35);
+  color: #a0b1a6;
+}
+
+.booking-status-badge.is-approved {
+  color: #c6a66b;
+  border-color: rgba(198, 166, 107, 0.55);
+  background: rgba(198, 166, 107, 0.12);
+}
+
+.booking-status-badge.is-confirmed {
+  color: #36a982;
+  border-color: rgba(54, 169, 130, 0.55);
+  background: rgba(54, 169, 130, 0.16);
+}
+
+.booking-confirm-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.booking-confirm-form input {
+  width: 130px;
+  padding: 5px 8px;
+  font-size: 0.76rem;
+  border-radius: 6px;
+  border: 1px solid rgba(241, 240, 232, 0.2);
+  background: #101c18;
+  color: #f1f0e8;
+}
+
+.stop-transit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  color: #c6a66b;
+  background: rgba(198, 166, 107, 0.1);
+  border: 1px solid rgba(198, 166, 107, 0.28);
+  padding: 3px 8px;
+  border-radius: 999px;
+  margin-bottom: 6px;
+}
+
+.stop-rationale-line {
+  font-size: 0.79rem;
+  color: #a0b1a6;
+  margin: 4px 0 6px;
 }

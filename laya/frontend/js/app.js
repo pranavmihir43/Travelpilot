@@ -37,6 +37,8 @@
     fxSource: "loading",
     activePage: "guide",
     guideStep: "place", // 'place' | 'details' | 'workspace'
+    travelCategory: "domestic", // 'domestic' | 'international'
+    lastFeasibility: null,
     placeQuery: "",
     selectedGeo: null,
     activeGuide: null,
@@ -940,10 +942,12 @@
   }
 
   const AI_GEN_STAGES = [
-    { icon: "✈️", text: "Understanding your travel preferences...", pct: 24, stage: 0 },
-    { icon: "🗺️", text: "Finding the best destinations...", pct: 52, stage: 1 },
-    { icon: "🧭", text: "Optimizing your itinerary...", pct: 78, stage: 2 },
-    { icon: "✨", text: "Preparing your personalized trip...", pct: 92, stage: 3 },
+    { icon: "🚆", text: "Finding transportation...", pct: 16, stage: 0 },
+    { icon: "🏨", text: "Comparing hotels...", pct: 34, stage: 1 },
+    { icon: "🍽️", text: "Discovering restaurants...", pct: 52, stage: 2 },
+    { icon: "🏛️", text: "Finding attractions...", pct: 70, stage: 3 },
+    { icon: "💰", text: "Optimizing the budget...", pct: 86, stage: 4 },
+    { icon: "🧭", text: "Building the itinerary...", pct: 95, stage: 5 },
   ];
   let aiGenTimer = null;
   let aiGenStartAt = 0;
@@ -954,7 +958,7 @@
     btn.classList.toggle("is-loading", isLoading);
     btn.setAttribute("aria-busy", String(isLoading));
     const label = btn.querySelector(".btn-label");
-    if (label) label.textContent = isLoading ? "Generating Trip..." : "✨ Generate My Trip →";
+    if (label) label.textContent = isLoading ? "Planning Autonomous Trip..." : "✨ Validate & Generate Trip →";
   }
 
   function setAiGenVisual(pct, icon, message, stageIdx) {
@@ -990,7 +994,7 @@
       idx = Math.min(AI_GEN_STAGES.length - 1, idx + 1);
       const s = AI_GEN_STAGES[idx];
       setAiGenVisual(s.pct, s.icon, s.text, s.stage);
-    }, 850);
+    }, 650);
   }
 
   async function completeAiGenAnimation() {
@@ -1001,7 +1005,7 @@
       await new Promise((r) => window.setTimeout(r, 1200 - elapsed));
     }
     window.clearInterval(aiGenTimer);
-    setAiGenVisual(100, "🎉", "Your personalized trip is ready!", 4);
+    setAiGenVisual(100, "🎉", "Your complete autonomous trip package is ready!", 6);
     if (!prefersReducedMotion()) {
       await new Promise((r) => window.setTimeout(r, 320));
     }
@@ -1059,8 +1063,18 @@
 
     if (step === "place") {
       refreshPersonaGreetings();
-      window.setTimeout(() => $("place-blank-input")?.focus(), 80);
+      if (state.travelCategory === "international") {
+        window.setTimeout(() => $("intl-step1-country")?.focus(), 80);
+      } else {
+        window.setTimeout(() => $("place-blank-input")?.focus(), 80);
+      }
     } else if (step === "details") {
+      if (state.travelCategory === "international") {
+        const ctry = ($("intl-step1-country")?.value || "").trim();
+        const cty = ($("intl-step1-city")?.value || "").trim();
+        if (ctry && $("plan-intl-country") && !$("plan-intl-country").value) $("plan-intl-country").value = ctry;
+        if (cty && $("plan-intl-city") && !$("plan-intl-city").value) $("plan-intl-city").value = cty;
+      }
       const preview = state.selectedGeo?.display_name || (
         state.placeQuery.length > 120
           ? `${state.placeQuery.slice(0, 120)}…`
@@ -1071,6 +1085,172 @@
       updateFxPreview();
       window.setTimeout(() => $("plan-start-date")?.focus(), 80);
     }
+  }
+
+  function setTravelCategory(cat) {
+    const mode = cat === "international" ? "international" : "domestic";
+    state.travelCategory = mode;
+
+    document.querySelectorAll(".travel-cat-card[data-travel-category]").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.travelCategory === mode);
+    });
+
+    const isIntl = mode === "international";
+    if ($("intl-step1-fields")) $("intl-step1-fields").hidden = !isIntl;
+    if ($("intl-step2-fields")) $("intl-step2-fields").hidden = !isIntl;
+    if ($("domestic-step1-heading")) $("domestic-step1-heading").hidden = isIntl;
+    if ($("place-blank-input")) $("place-blank-input").required = !isIntl;
+
+    if ($("step1-category-hint")) {
+      $("step1-category-hint").textContent = isIntl
+        ? "International mode plans trips from India abroad in INR (+ live FX conversion) including flights, visa estimates, insurance & airport transfers."
+        : "Domestic mode supports every Indian state, city, town, village, and destination in INR.";
+    }
+
+    const transEl = $("plan-transport");
+    if (transEl) {
+      Array.from(transEl.options).forEach((opt) => {
+        if (opt.value === "trains" || opt.value === "buses") {
+          opt.hidden = isIntl;
+          opt.disabled = isIntl;
+        }
+      });
+      if (isIntl && (transEl.value === "trains" || transEl.value === "buses")) {
+        transEl.value = "flights";
+      }
+    }
+
+    if ($("plan-currency") && !$("plan-currency").dataset.userTouched) {
+      $("plan-currency").value = "INR";
+    }
+    if ($("plan-budget") && !$("plan-budget").dataset.userTouched) {
+      $("plan-budget").value = isIntl ? "100000" : "15000";
+    }
+    if ($("step2-feasibility-panel")) $("step2-feasibility-panel").hidden = true;
+    updateFxPreview();
+  }
+
+  function formatInr(amount) {
+    return `₹${Number(Math.round(amount || 0)).toLocaleString("en-IN")}`;
+  }
+
+  function renderFeasibilityPanel(containerId, f) {
+    const panel = $(containerId);
+    if (!panel || !f) {
+      if (panel) panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    panel.className = `panel-card feasibility-panel status-${f.outcome || "feasible"}`;
+
+    const diff = Number(f.budget_difference_inr || 0);
+    const diffLabel = diff >= 0 ? `+${formatInr(diff)} above minimum` : `-${formatInr(Math.abs(diff))} shortfall`;
+    const localExtra =
+      f.local_currency && f.local_currency !== "INR" && f.estimated_total_local
+        ? `<small class="muted-dark">≈ ${escapeHtml(formatMoney(f.estimated_total_local, f.local_currency))} (${escapeHtml(f.local_currency)}) · FX ${f.exchange_rates_live ? "live" : "fallback"}</small>`
+        : "";
+
+    const rowsHtml = (f.expense_breakdown || [])
+      .map((item) => {
+        const badgeClass =
+          item.source_type === "live"
+            ? "slot-pill"
+            : item.source_type === "not_applicable"
+            ? "muted-dark"
+            : "type-badge-sm";
+        const srcText =
+          item.source_type === "live"
+            ? "LIVE"
+            : item.source_type === "not_applicable"
+            ? "N/A"
+            : item.source_type === "calculated_buffer"
+            ? "BUFFER"
+            : "ESTIMATED RANGE";
+        return `
+          <tr>
+            <td><strong>${escapeHtml(item.label)}</strong><br><small class="muted-dark">${escapeHtml(item.notes || "")}</small></td>
+            <td><span class="${badgeClass}">${srcText}</span></td>
+            <td>${item.applicable ? escapeHtml(formatInr(item.min_inr)) : "—"}</td>
+            <td>${item.applicable ? escapeHtml(formatInr(item.estimated_inr)) : "—"}</td>
+            <td>${item.applicable ? escapeHtml(formatInr(item.recommended_inr)) : "—"}</td>
+          </tr>`;
+      })
+      .join("");
+
+    const driversHtml =
+      f.outcome === "not_feasible" && (f.main_shortfall_drivers || []).length
+        ? `<p style="margin:8px 0 4px;"><strong>Primary shortfall drivers:</strong> ${f.main_shortfall_drivers
+            .map((d) => `${escapeHtml(d.label)} (~${escapeHtml(formatInr(d.min_inr))} min)`)
+            .join(" · ")}</p>`
+        : "";
+
+    const altHtml = (f.alternatives || []).length
+      ? `
+        <div class="feasibility-alt-box">
+          <strong>Realistic Alternatives &amp; Consultant Guidance</strong>
+          <ul style="margin:6px 0 8px 18px;padding:0;">
+            ${f.alternatives.map((a) => `<li>${escapeHtml(a)}</li>`).join("")}
+          </ul>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            <button class="btn-orange-sm js-apply-min-budget" type="button" data-amt="${Number(f.minimum_realistic_budget_inr || 0)}">Use Min Budget (${escapeHtml(formatInr(f.minimum_realistic_budget_inr))})</button>
+            <button class="btn-outline-sm js-apply-min-budget" type="button" data-amt="${Number(f.recommended_budget_inr || 0)}">Use Recommended (${escapeHtml(formatInr(f.recommended_budget_inr))})</button>
+          </div>
+        </div>`
+      : "";
+
+    const visaHtml = f.passport_and_visa
+      ? `
+        <div class="feasibility-visa-box">
+          <strong>Passport &amp; Visa Advisory (${escapeHtml(f.passport_and_visa.destination_country)})</strong>
+          <p style="margin:4px 0;">${escapeHtml(f.passport_and_visa.passport_requirement)}</p>
+          <p style="margin:4px 0;">${escapeHtml(f.passport_and_visa.visa_advisory)}</p>
+          <small class="muted-dark">${escapeHtml(f.passport_and_visa.entry_guarantee_disclaimer)}</small>
+        </div>`
+      : "";
+
+    panel.innerHTML = `
+      <div class="feasibility-head">
+        <div>
+          <span class="section-eyebrow">${escapeHtml(String(f.travel_category || "domestic").toUpperCase())} FEASIBILITY CHECK · ${escapeHtml(String(f.travel_style || "standard").toUpperCase())} STYLE</span>
+          <h3 style="margin:4px 0;">${escapeHtml(f.headline)}</h3>
+          <small class="muted-dark">${escapeHtml(f.origin || "")} → ${escapeHtml(f.destination || "")} (${Number(f.route_distance_km || 0).toFixed(0)} km est.) · ${f.days} day(s) / ${f.nights} night(s) · ${f.travellers} traveller(s)</small>
+        </div>
+        <span class="feasibility-status-badge status-${escapeHtml(f.outcome)}">${escapeHtml(f.status_label)}</span>
+      </div>
+      <div class="feasibility-kpis">
+        <div class="feasibility-kpi-box"><span>Available Budget</span><strong>${escapeHtml(formatInr(f.available_budget_inr))}</strong></div>
+        <div class="feasibility-kpi-box"><span>Minimum Estimated</span><strong>${escapeHtml(formatInr(f.minimum_realistic_budget_inr))}</strong></div>
+        <div class="feasibility-kpi-box"><span>Recommended Budget</span><strong>${escapeHtml(formatInr(f.recommended_budget_inr))}</strong></div>
+        <div class="feasibility-kpi-box"><span>Estimated Total Cost</span><strong>${escapeHtml(formatInr(f.estimated_total_cost_inr))}</strong>${localExtra}</div>
+        <div class="feasibility-kpi-box"><span>Budget Difference</span><strong>${escapeHtml(diffLabel)}</strong><small class="muted-dark">Per person: ${escapeHtml(formatInr(f.per_person_cost_inr))} · Daily: ${escapeHtml(formatInr(f.daily_cost_inr))}</small></div>
+      </div>
+      ${driversHtml}
+      ${visaHtml}
+      ${altHtml}
+      <details style="margin-top:10px;">
+        <summary style="cursor:pointer;color:var(--gold-light);font-size:0.84rem;">View itemized expense breakdown &amp; price sources (Buffer: ${escapeHtml(formatInr(f.emergency_buffer_inr))})</summary>
+        <div style="overflow-x:auto;">
+          <table class="feasibility-table">
+            <thead><tr><th>Expense Category</th><th>Source</th><th>Minimum</th><th>Estimated (${escapeHtml(f.travel_style)})</th><th>Recommended</th></tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+        <p class="muted-dark" style="margin:8px 0 0;font-size:0.75rem;">${escapeHtml(f.limitation_notice || "")}</p>
+      </details>
+    `;
+
+    panel.querySelectorAll(".js-apply-min-budget").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const amt = Number(btn.dataset.amt || 0);
+        if (amt > 0 && $("plan-budget")) {
+          $("plan-currency").value = "INR";
+          $("plan-budget").value = String(amt);
+          $("plan-budget").dataset.userTouched = "1";
+          updateFxPreview();
+          showToast(`Updated trip budget to ₹${amt.toLocaleString("en-IN")}. Click Validate & Generate Trip!`);
+        }
+      });
+    });
   }
 
   function syncCompanionPills(value) {
@@ -1389,7 +1569,10 @@
             const baseCurr = (s.cost_currency || state.activeGuide?.budget_breakdown?.currency || "USD").toUpperCase();
             const dispCurr = (state.displayCurrency || baseCurr).toUpperCase();
             const estBadge = s.estimated_cost
-              ? `<span class="stop-cost-chip">~${escapeHtml(formatMoney(convertCurrency(s.estimated_cost, baseCurr, dispCurr), dispCurr))} est.</span>`
+              ? `<span class="stop-cost-chip">~${escapeHtml(formatMoney(convertCurrency(s.estimated_cost, baseCurr, dispCurr), dispCurr))} ${escapeHtml(s.price_source === "live_provider" ? "live" : "est.")}</span>`
+              : "";
+            const transitLine = s.transit_from_prev && s.transit_from_prev.distance_km
+              ? `<div class="stop-transit-chip">🧭 ${escapeHtml(String(s.transit_from_prev.distance_km))} km via ${escapeHtml(s.transit_from_prev.mode || "local")} (~${escapeHtml(String(s.transit_from_prev.estimated_minutes || s.transit_from_prev.travel_minutes || 0))} min${s.transit_from_prev.estimated_cost_inr ? ` · ~₹${Number(s.transit_from_prev.estimated_cost_inr).toLocaleString("en-IN")}` : ""})</div>`
               : "";
             return `
             <div class="guide-stop-card" style="--stop-idx: ${stopIdx};">
@@ -1399,6 +1582,7 @@
                 <span class="stop-map-pin" title="Mapped stop">${pinSvg}</span>
               </div>
               <div class="guide-stop-body">
+                ${transitLine}
                 <div class="stop-schedule-line">
                   ${s.schedule_window ? `<span>🕒 ${escapeHtml(s.schedule_window)}</span>` : ""}
                   ${estBadge}
@@ -1406,10 +1590,12 @@
                 <h4>${escapeHtml(s.title)}</h4>
                 ${ratingLine}
                 <p class="guide-tip-text">${escapeHtml(s.guide_tip)}</p>
+                ${s.selection_reason ? `<p class="stop-rationale-line">Why selected: ${escapeHtml(s.selection_reason)}${s.price_source ? ` · Source: ${escapeHtml(s.price_source)}` : ""}</p>` : ""}
                 ${s.address ? `<p class="card-address">${escapeHtml(s.address)}</p>` : ""}
                 <div class="guide-stop-links">
                   <a class="btn-outline-sm" href="${reviewsUrl}" target="_blank" rel="noopener">Reviews</a>
                   <a class="btn-outline-sm" href="${mapUrl}" target="_blank" rel="noopener">Directions ↗</a>
+                  ${s.booking_url ? `<a class="btn-outline-sm" href="${escapeHtml(s.booking_url)}" target="_blank" rel="noopener">Book ↗</a>` : ""}
                   ${s.wikipedia_url ? `<a class="btn-outline-sm" href="${escapeHtml(s.wikipedia_url)}" target="_blank" rel="noopener">Wikipedia</a>` : ""}
                 </div>
               </div>
@@ -1992,6 +2178,20 @@
     if (res.exchange_rates) {
       state.fxRatesFromUsd = res.exchange_rates;
     }
+    if (res.feasibility) {
+      state.lastFeasibility = res.feasibility;
+      renderFeasibilityPanel("guide-feasibility-panel", res.feasibility);
+      renderFeasibilityPanel("step2-feasibility-panel", res.feasibility);
+    } else {
+      renderFeasibilityPanel("guide-feasibility-panel", null);
+    }
+    if (res.itinerary_generated === false) {
+      setPage("guide");
+      setGuideStep("details");
+      $("step2-feasibility-panel")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      showToast(res.feasibility?.headline || "Your budget is currently insufficient for this trip.", true);
+      return;
+    }
     const trip = res.trip || {};
     const dest = res.resolved_destination || trip.destination || "Your Destination";
     const tripCurr = (res.budget_breakdown?.currency || trip.currency || state.currency || "USD").toUpperCase();
@@ -2013,6 +2213,7 @@
     $("edit-trip-currency").value = tripCurr;
 
     renderBudgetStrip(res.budget_breakdown);
+    renderAutonomousDashboard(res);
     renderBudgetOptimizer(res.budget_breakdown);
     renderTransportRecs(res.transport_recommendations);
     renderWeatherStrip(res.weather, res.weather_advice);
@@ -2048,6 +2249,221 @@
 
     setPage("guide");
     setGuideStep("workspace");
+  }
+
+  function renderBookingQueueRows(bookingsList, tripId) {
+    const container = $("autonomous-booking-items");
+    if (!container) return;
+    if (!bookingsList || !bookingsList.length) {
+      container.innerHTML = `<p class="auto-service-meta">No proposed reservations queued yet.</p>`;
+      return;
+    }
+    container.innerHTML = bookingsList
+      .map((b) => {
+        const st = String(b.status || "proposed").toLowerCase();
+        const wf = String(b.workflow_state || "").toLowerCase();
+        const isConfirmed = st === "confirmed";
+        const isApproved = Boolean(b.user_approved) || wf === "user_approved" || wf === "redirect_ready" || wf === "awaiting_supplier_checkout";
+        const badgeClass = isConfirmed ? "is-confirmed" : isApproved ? "is-approved" : "";
+        const badgeLabel = isConfirmed
+          ? `Confirmed (${b.provider_reference || "ref"})`
+          : isApproved
+          ? "Approved · Supplier Checkout"
+          : "Awaiting Approval";
+        const dispAmount = `₹${Math.round(Number(b.amount || 0)).toLocaleString("en-IN")}`;
+        const supplierLink = b.booking_url
+          ? `<a class="btn-outline-sm" href="${escapeHtml(b.booking_url)}" target="_blank" rel="noopener">Open Supplier ↗</a>`
+          : "";
+        const refForm = !isConfirmed
+          ? `<form class="booking-confirm-form js-booking-confirm-form" data-booking-id="${escapeHtml(b.booking_id)}" data-trip-id="${escapeHtml(tripId)}">
+              <input type="text" name="provider_reference" minlength="4" maxlength="80" placeholder="Supplier Ref #" required aria-label="Supplier confirmation reference" />
+              <button class="btn-outline-sm" type="submit">Confirm Ref</button>
+            </form>`
+          : "";
+        return `
+        <div class="booking-row" data-booking-id="${escapeHtml(b.booking_id)}">
+          <div class="booking-row-left">
+            <input type="checkbox" class="js-booking-select" value="${escapeHtml(b.booking_id)}" ${isConfirmed ? "disabled" : isApproved ? "" : "checked"} aria-label="Select ${escapeHtml(b.provider)} for approval" />
+            <div>
+              <div class="booking-row-title">${escapeHtml(b.title || b.provider)} <span class="auto-source-tag">${escapeHtml(String(b.booking_type || "service").toUpperCase())}</span></div>
+              <div class="booking-row-meta">${dispAmount} · Provider: ${escapeHtml(b.provider)} (${escapeHtml(b.price_source || "estimated")}) · ${escapeHtml(b.selection_reason || b.supplier_note || "")}</div>
+            </div>
+          </div>
+          <div class="booking-row-actions">
+            <span class="booking-status-badge ${badgeClass}">${escapeHtml(badgeLabel)}</span>
+            ${supplierLink}
+            ${refForm}
+          </div>
+        </div>`;
+      })
+      .join("");
+  }
+
+  async function renderAutonomousDashboard(res) {
+    const panel = $("guide-autonomous-dashboard");
+    if (!panel) return;
+    const pkg = res?.autonomous_package;
+    const trip = res?.trip || {};
+    const tripId = trip.trip_id || "";
+    if (!pkg) {
+      panel.hidden = true;
+      panel.innerHTML = "";
+      return;
+    }
+
+    const tr = pkg.selected_transport || {};
+    const ht = pkg.selected_hotel || {};
+    const meals = pkg.selected_restaurants || [];
+    const attrs = pkg.selected_attractions || [];
+    const skippedClosed = pkg.skipped_closed_attractions || [];
+    const bv = pkg.budget_verification || {};
+    const dispCurr = (state.displayCurrency || bv.currency || "INR").toUpperCase();
+    const fmtInrToDisp = (inrVal) => {
+      const converted = dispCurr === "INR" ? Number(inrVal || 0) : convertCurrency(Number(inrVal || 0), "INR", dispCurr);
+      return `${formatMoney(converted, dispCurr)}${dispCurr !== "INR" ? ` (₹${Math.round(Number(inrVal || 0)).toLocaleString("en-IN")})` : ""}`;
+    };
+
+    const mealPreview = meals
+      .slice(0, 3)
+      .map((m) => `<strong>${escapeHtml(String(m.meal_slot || "Meal").toUpperCase())}:</strong> ${escapeHtml(m.name)} (~${fmtInrToDisp(m.estimated_group_meal_inr || 0)})`)
+      .join("<br />");
+
+    const prioLabelMap = {
+      cheapest: "Cheapest Feasible",
+      best_value: "Best Value for Money",
+      most_comfortable: "Most Comfortable in Budget",
+    };
+    const prioText = prioLabelMap[pkg.optimization_priority] || "Best Value for Money";
+    const summaryText = bv.fits_within_budget
+      ? `Complete package verified at ${fmtInrToDisp(bv.total_estimated_cost_inr || 0)} — leaving ${fmtInrToDisp(bv.remaining_budget_inr || 0)} headroom plus ${fmtInrToDisp(bv.emergency_buffer_inr || 0)} reserve.`
+      : `Combined package costs ${fmtInrToDisp(bv.total_estimated_cost_inr || 0)} against ${fmtInrToDisp(bv.available_budget_inr || 0)} budget.`;
+    const dietaryLabel = ($("plan-dietary")?.value || "").trim() || "All cuisines";
+
+    panel.hidden = false;
+    panel.innerHTML = `
+      <div class="auto-dash-head">
+        <div>
+          <span class="auto-dash-kicker">AUTONOMOUS COMPLETE TRIP ARCHITECT</span>
+          <h3>End-to-End Optimized Package</h3>
+          <p class="auto-dash-sub">${escapeHtml(summaryText)}</p>
+        </div>
+        <span class="auto-priority-badge">⚡ Priority: ${escapeHtml(prioText)}</span>
+      </div>
+
+      <div class="auto-cards-grid">
+        <div class="auto-service-card">
+          <span class="auto-service-type">Transport (Round Trip)</span>
+          <h4>${escapeHtml(tr.provider || tr.mode || "Transport")}</h4>
+          <div class="auto-service-price">${fmtInrToDisp(tr.price_inr || 0)}</div>
+          <span class="auto-source-tag">${escapeHtml(tr.price_source || "estimated_range")}</span>
+          <p class="auto-service-meta">${escapeHtml(tr.departure_date || "")} → ${escapeHtml(tr.return_date || "")}${tr.duration_label ? ` · ${escapeHtml(tr.duration_label)}` : ""}</p>
+          <p class="auto-service-meta">${escapeHtml(tr.availability || (tr.direct_booking_supported ? "Live supplier inventory" : "Verify seats & fare via supplier link"))}</p>
+          <p class="auto-service-reason">${escapeHtml(tr.selection_reason || "")}</p>
+          ${tr.booking_url ? `<a class="btn-outline-sm" href="${escapeHtml(tr.booking_url)}" target="_blank" rel="noopener">Supplier Search ↗</a>` : ""}
+        </div>
+
+        <div class="auto-service-card">
+          <span class="auto-service-type">Accommodation (${escapeHtml(String(ht.nights || 1))} Nights)</span>
+          <h4>${escapeHtml(ht.name || "Selected Stay")}</h4>
+          <div class="auto-service-price">${fmtInrToDisp(ht.total_cost_inr || 0)}</div>
+          <span class="auto-source-tag">${escapeHtml(ht.price_source || "estimated_range")}</span>
+          <p class="auto-service-meta">${escapeHtml(ht.room_type || "Standard Room")} · ${ht.rating ? `★ ${Number(ht.rating).toFixed(1)} · ` : ""}${ht.distance_to_attractions_km != null ? `${ht.distance_to_attractions_km} km to sights` : ""}</p>
+          <p class="auto-service-meta">${escapeHtml(ht.cancellation_policy || "Check supplier cancellation terms")}</p>
+          <p class="auto-service-reason">${escapeHtml(ht.selection_reason || "")}</p>
+          ${ht.booking_url ? `<a class="btn-outline-sm" href="${escapeHtml(ht.booking_url)}" target="_blank" rel="noopener">Hotel Checkout ↗</a>` : ""}
+        </div>
+
+        <div class="auto-service-card">
+          <span class="auto-service-type">Dining (${meals.length} Planned Stops)</span>
+          <h4>Breakfast · Lunch · Dinner</h4>
+          <div class="auto-service-price">${fmtInrToDisp(bv.restaurants_food_inr || 0)}</div>
+          <span class="auto-source-tag">${escapeHtml(dietaryLabel)}</span>
+          <p class="auto-service-reason">${mealPreview || "Curated local dining picks near hotel & sightseeing routes."}</p>
+        </div>
+
+        <div class="auto-service-card">
+          <span class="auto-service-type">Sightseeing &amp; Local Transit</span>
+          <h4>${attrs.length} Open Attractions Scheduled</h4>
+          <div class="auto-service-price">${fmtInrToDisp((bv.activities_tickets_inr || 0) + (bv.local_transportation_inr || 0))}</div>
+          <span class="auto-source-tag">Total Est. ${fmtInrToDisp(bv.total_estimated_cost_inr || 0)} / ${fmtInrToDisp(bv.available_budget_inr || 0)}</span>
+          <p class="auto-service-meta">Buffer Reserve: ${fmtInrToDisp(bv.emergency_buffer_inr || 0)} · Headroom: ${fmtInrToDisp(bv.remaining_budget_inr || 0)}</p>
+          ${skippedClosed.length ? `<p class="auto-service-meta">🕒 Skipped closed-day venues: ${escapeHtml(skippedClosed.map((c) => c.place || c.name).slice(0, 3).join(", "))}</p>` : ""}
+          <p class="auto-service-reason">Local routing optimizes hotel proximity &amp; verified OSM opening hours.</p>
+        </div>
+      </div>
+
+      <div class="booking-workflow-box">
+        <div class="booking-workflow-head">
+          <h4>Central Booking &amp; Supplier Checkout</h4>
+          <button id="approve-selected-bookings-btn" class="btn-orange-sm" type="button" data-trip-id="${escapeHtml(tripId)}">Approve Selected &amp; Unlock Checkout</button>
+        </div>
+        <p class="booking-workflow-note">Laya never charges automatically or fakes confirmations. Approve items below to open verified supplier checkout links, complete payment with the supplier, and enter your real booking reference to mark them Confirmed.</p>
+        <div id="autonomous-booking-items" class="booking-items-list"></div>
+      </div>`;
+
+    let bookingsList = res.bookings || [];
+    if ((!bookingsList || !bookingsList.length) && tripId) {
+      try {
+        const fetched = await API.getTripBookings(tripId, state.user?.user_id);
+        bookingsList = fetched?.bookings || [];
+      } catch (_err) {
+        bookingsList = [];
+      }
+    }
+    renderBookingQueueRows(bookingsList, tripId);
+
+    $("approve-selected-bookings-btn")?.addEventListener("click", async (ev) => {
+      if (!tripId) return;
+      const selectedIds = Array.from(panel.querySelectorAll(".js-booking-select:checked")).map((cb) => cb.value);
+      if (!selectedIds.length) {
+        showToast("Select at least one proposed booking item to approve.", true);
+        return;
+      }
+      const btn = ev.currentTarget;
+      btn.disabled = true;
+      try {
+        const updated = await API.approveTripBookings(tripId, {
+          booking_ids: selectedIds,
+          approved: true,
+          user_id: state.user?.user_id || null,
+        });
+        renderBookingQueueRows(updated?.bookings || [], tripId);
+        showToast("Selections approved! Use the supplier checkout links to authorize payment and record your booking reference.");
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    panel.dataset.activeTripId = tripId;
+    if (!panel.dataset.bookingSubmitBound) {
+      panel.dataset.bookingSubmitBound = "1";
+      panel.addEventListener("submit", async (ev) => {
+        const form = ev.target.closest(".js-booking-confirm-form");
+        if (!form) return;
+        ev.preventDefault();
+        const bId = form.dataset.bookingId;
+        const tId = form.dataset.tripId || panel.dataset.activeTripId || "";
+        const refInput = form.querySelector("input[name=provider_reference]");
+        const refVal = (refInput?.value || "").trim();
+        if (refVal.length < 4) {
+          showToast("Enter the actual supplier confirmation reference (at least 4 characters).", true);
+          return;
+        }
+        try {
+          await API.confirmTripBooking(tId, bId, {
+            provider_reference: refVal,
+            user_id: state.user?.user_id || null,
+          });
+          const refreshed = await API.getTripBookings(tId, state.user?.user_id);
+          renderBookingQueueRows(refreshed?.bookings || [], tId);
+          showToast(`Booking confirmed with supplier reference ${refVal}.`);
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+    }
   }
 
   function renderCityTips(guide) {
@@ -2862,19 +3278,47 @@
       }
       const button = event.currentTarget.querySelector("button[type=submit]");
       button.disabled = true;
+      startAiGenAnimation();
       try {
+        const updatedBudget = Number($("edit-trip-budget").value);
+        const updatedTravellers = Number($("edit-trip-travellers").value);
+        const updatedCompanions = $("edit-trip-companions").value;
+        const updatedCurrency = $("edit-trip-currency").value;
         await API.updateTrip(trip.trip_id, {
           start_date: start,
           end_date: end,
-          number_of_travellers: Number($("edit-trip-travellers").value),
-          travelling_with: $("edit-trip-companions").value,
-          total_budget: Number($("edit-trip-budget").value),
-          currency: $("edit-trip-currency").value,
+          number_of_travellers: updatedTravellers,
+          travelling_with: updatedCompanions,
+          total_budget: updatedBudget,
+          currency: updatedCurrency,
         });
-        const refreshed = await API.loadTripGuide(trip.trip_id, state.user?.user_id);
+        const refreshed = await API.planGuidedTrip({
+          place_query: state.activeGuide?.resolved_destination || trip.destination,
+          start_date: start,
+          end_date: end,
+          total_budget: updatedBudget,
+          currency: updatedCurrency,
+          travellers: updatedTravellers,
+          travelling_with: updatedCompanions,
+          origin: trip.origin || $("plan-origin")?.value?.trim() || "Bengaluru",
+          travel_category: state.activeGuide?.feasibility?.travel_category || state.travelCategory || "domestic",
+          travel_style: $("plan-style")?.value || "standard",
+          preferences: trip.preferences || [],
+          preferred_transport: $("plan-transport")?.value || null,
+          accommodation_preference: $("plan-accommodation")?.value || null,
+          dietary_preferences: $("plan-dietary")?.value ? [$("plan-dietary").value] : [],
+          optimization_priority: $("plan-priority")?.value || "auto",
+          user_id: state.user?.user_id || null,
+          user_name: state.user?.name || null,
+          gender: state.gender,
+        });
+        await completeAiGenAnimation();
         applyGuidePayload(refreshed, true);
-        showToast("Trip dates, budget, and travelers updated.");
+        if (refreshed.itinerary_generated !== false) {
+          showToast("Trip budget & dates re-optimized autonomously!");
+        }
       } catch (error) {
+        stopAiGenAnimation();
         showToast(error.message, true);
       } finally {
         button.disabled = false;
@@ -3397,20 +3841,91 @@
       });
     });
 
+    document.querySelectorAll(".travel-cat-card[data-travel-category]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setTravelCategory(btn.dataset.travelCategory || "domestic");
+      });
+    });
+
     $("step-place-form")?.addEventListener("submit", (e) => {
       e.preventDefault();
-      const val = (placeInput?.value || "").trim();
-      if (!val) {
-        showToast("Please fill in where you want to plan your trip.", true);
-        return;
+      if (state.travelCategory === "international") {
+        const country = ($("intl-step1-country")?.value || "").trim();
+        const city = ($("intl-step1-city")?.value || "").trim();
+        if (!country || !city) {
+          showToast("Please enter both destination country and destination city for International travel.", true);
+          return;
+        }
+        state.placeQuery = `${city}, ${country}`;
+        if ($("plan-intl-country")) $("plan-intl-country").value = country;
+        if ($("plan-intl-city")) $("plan-intl-city").value = city;
+      } else {
+        const val = (placeInput?.value || "").trim();
+        if (!val) {
+          showToast("Please fill in where you want to plan your trip.", true);
+          return;
+        }
+        state.placeQuery = val;
       }
-      state.placeQuery = val;
       hidePlaceSuggestions();
       setGuideStep("details");
     });
 
-    $("plan-budget")?.addEventListener("input", updateFxPreview);
-    $("plan-currency")?.addEventListener("change", updateFxPreview);
+    $("plan-budget")?.addEventListener("input", () => {
+      if ($("plan-budget")) $("plan-budget").dataset.userTouched = "1";
+      updateFxPreview();
+    });
+    $("plan-currency")?.addEventListener("change", () => {
+      if ($("plan-currency")) $("plan-currency").dataset.userTouched = "1";
+      updateFxPreview();
+    });
+
+    $("check-feasibility-btn")?.addEventListener("click", async () => {
+      const start = $("plan-start-date").value;
+      const end = $("plan-end-date").value;
+      const budget = Number($("plan-budget").value);
+      const travellers = Number($("plan-travellers").value || 1);
+      const intlCountry = ($("plan-intl-country")?.value || "").trim() || null;
+      const intlCity = ($("plan-intl-city")?.value || "").trim() || null;
+      const destText =
+        state.travelCategory === "international" && intlCountry && intlCity
+          ? `${intlCity}, ${intlCountry}`
+          : state.placeQuery || ($("place-blank-input")?.value || "").trim();
+      if (!destText) {
+        showToast("Please specify your destination first.", true);
+        return;
+      }
+      const btn = $("check-feasibility-btn");
+      btn.disabled = true;
+      btn.textContent = "Checking Feasibility...";
+      try {
+        const res = await API.checkFeasibility({
+          travel_category: state.travelCategory,
+          origin: $("plan-origin")?.value?.trim() || "Bengaluru",
+          destination: destText,
+          destination_country: intlCountry,
+          destination_city: intlCity,
+          start_date: start,
+          end_date: end,
+          travellers,
+          travel_style: $("plan-style")?.value || "standard",
+          total_budget: budget,
+          currency: ($("plan-currency")?.value || "INR").toUpperCase(),
+          preferred_transport: $("plan-transport")?.value || "flexible",
+          latitude: state.selectedGeo?.latitude ?? null,
+          longitude: state.selectedGeo?.longitude ?? null,
+          resolved_label: state.selectedGeo?.display_name ?? null,
+        });
+        state.lastFeasibility = res.feasibility;
+        renderFeasibilityPanel("step2-feasibility-panel", res.feasibility);
+        $("step2-feasibility-panel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "🔍 Check Budget Feasibility";
+      }
+    });
 
     $("workspace-currency-select")?.addEventListener("change", (e) => {
       state.displayCurrency = (e.target.value || "USD").toUpperCase();
@@ -3431,17 +3946,49 @@
     $("new-trip-plan-btn")?.addEventListener("click", startNewTrip);
     $("trips-new-btn")?.addEventListener("click", startNewTrip);
 
+    const syncDurationFromDates = () => {
+      const s = $("plan-start-date")?.value;
+      const e = $("plan-end-date")?.value;
+      const durEl = $("plan-duration-days");
+      if (!s || !e || !durEl) return;
+      const sd = new Date(s + "T00:00:00");
+      const ed = new Date(e + "T00:00:00");
+      if (!Number.isNaN(sd.getTime()) && !Number.isNaN(ed.getTime()) && ed >= sd) {
+        durEl.value = String(Math.round((ed - sd) / 86400000) + 1);
+      }
+    };
+    const syncEndFromDuration = () => {
+      const s = $("plan-start-date")?.value;
+      const dur = Number($("plan-duration-days")?.value || 0);
+      const endEl = $("plan-end-date");
+      if (!s || !endEl || dur < 1) return;
+      const sd = new Date(s + "T00:00:00");
+      if (!Number.isNaN(sd.getTime())) {
+        sd.setDate(sd.getDate() + Math.min(30, dur) - 1);
+        endEl.value = sd.toISOString().slice(0, 10);
+      }
+    };
+    $("plan-start-date")?.addEventListener("change", syncDurationFromDates);
+    $("plan-end-date")?.addEventListener("change", syncDurationFromDates);
+    $("plan-duration-days")?.addEventListener("change", syncEndFromDuration);
+    syncDurationFromDates();
+
     // Step 2: Dates & Budget -> Launch AI Tourist Guide
     $("step-details-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const start = $("plan-start-date").value;
-      const end = $("plan-end-date").value;
+      let end = $("plan-end-date").value;
+      const durationVal = Number($("plan-duration-days")?.value || 0);
+      if (!end && start && durationVal >= 1) {
+        syncEndFromDuration();
+        end = $("plan-end-date").value;
+      }
       const budget = Number($("plan-budget").value);
       const travellers = Number($("plan-travellers").value || 2);
       const travellingWith = $("plan-companions").value;
 
       if (!start || !end) {
-        showToast("Please select your travel start and end dates.", true);
+        showToast("Please select your travel start and end dates or duration.", true);
         return;
       }
       if (end < start) {
@@ -3462,12 +4009,21 @@
       setGenerateButtonLoading(btn, true);
       startAiGenAnimation();
       try {
-        const chosenCurrency = ($("plan-currency")?.value || state.currency || "USD").toUpperCase();
+        const chosenCurrency = ($("plan-currency")?.value || "INR").toUpperCase();
         const selectedPrefs = Array.from(document.querySelectorAll("#plan-preferences-pills .pref-pill.is-active")).map((p) => p.dataset.pref).filter(Boolean);
+        const dietaryVal = ($("plan-dietary")?.value || "").trim();
+        const priorityVal = ($("plan-priority")?.value || "auto").trim();
+        const intlCountry = ($("plan-intl-country")?.value || "").trim() || null;
+        const intlCity = ($("plan-intl-city")?.value || "").trim() || null;
+        const effQuery =
+          state.travelCategory === "international" && intlCountry && intlCity
+            ? `${intlCity}, ${intlCountry}`
+            : state.placeQuery;
         const res = await API.planGuidedTrip({
-          place_query: state.placeQuery,
+          place_query: effQuery,
           start_date: start,
           end_date: end,
+          duration_days: durationVal >= 1 ? durationVal : null,
           total_budget: budget,
           currency: chosenCurrency,
           travellers,
@@ -3476,18 +4032,26 @@
           longitude: state.selectedGeo?.longitude ?? null,
           bounding_box: state.selectedGeo?.bounding_box ?? null,
           resolved_label: state.selectedGeo?.display_name ?? null,
-          origin: $("plan-origin")?.value?.trim() || null,
+          origin: $("plan-origin")?.value?.trim() || "Bengaluru",
+          travel_category: state.travelCategory,
+          destination_country: intlCountry,
+          destination_city: intlCity,
+          travel_style: $("plan-style")?.value || "standard",
           preferences: selectedPrefs,
           preferred_transport: $("plan-transport")?.value || null,
           accommodation_preference: $("plan-accommodation")?.value || null,
           experience_type: $("plan-experience")?.value || null,
+          dietary_preferences: dietaryVal ? [dietaryVal] : [],
+          optimization_priority: priorityVal,
           user_id: state.user?.user_id || null,
           user_name: state.user?.name || null,
           gender: state.gender,
         });
         await completeAiGenAnimation();
         applyGuidePayload(res, true);
-        showToast("Your AI Tourist Guide is ready & saved to MongoDB Atlas!");
+        if (res.itinerary_generated !== false) {
+          showToast("Your budget was validated and your AI Tourist Guide is saved!");
+        }
       } catch (err) {
         stopAiGenAnimation();
         showToast(err.message, true);

@@ -243,7 +243,7 @@ async def _geocode_single(client: httpx.AsyncClient, query: str) -> GeoLocation 
         ph_type = str(p0.get("osm_value") or p0.get("osm_key") or "").strip() or None
 
     if om_results:
-        first = om_results[0]
+        first: dict[str, Any] | None = om_results[0]
         if country_q:
             matched = next(
                 (
@@ -254,35 +254,34 @@ async def _geocode_single(client: httpx.AsyncClient, query: str) -> GeoLocation 
                 ),
                 None,
             )
-            if matched:
-                first = matched
-        display = ", ".join(
-            str(x)
-            for x in (first.get("name"), first.get("admin1"), first.get("country"))
-            if x
-        )
-        om_lat = float(first["latitude"])
-        om_lon = float(first["longitude"])
-        fc = str(first.get("feature_code") or "").strip()
-        resolved_type = ph_type or (
-            "country" if fc == "PCLI" else "state" if fc.startswith("ADM1") else "island" if fc == "ISL" else "place"
-        )
-        # Only inherit Photon bbox if it actually sits near Open-Meteo's point or surrounds it
-        usable_bbox = ph_bbox if (
-            ph_bbox
-            and (ph_bbox[0] - 1.5 <= om_lat <= ph_bbox[1] + 1.5)
-            and (ph_bbox[2] - 1.5 <= om_lon <= ph_bbox[3] + 1.5)
-        ) else None
-        return GeoLocation(
-            query=query,
-            display_name=_clip(display, 300) or query,
-            latitude=om_lat,
-            longitude=om_lon,
-            bounding_box=usable_bbox,
-            country=first.get("country"),
-            place_type=resolved_type,
-            source="open_meteo_geocoding",
-        )
+            first = matched
+        if first is not None:
+            display = ", ".join(
+                str(x)
+                for x in (first.get("name"), first.get("admin1"), first.get("country"))
+                if x
+            )
+            om_lat = float(first["latitude"])
+            om_lon = float(first["longitude"])
+            fc = str(first.get("feature_code") or "").strip()
+            resolved_type = ph_type or (
+                "country" if fc == "PCLI" else "state" if fc.startswith("ADM1") else "island" if fc == "ISL" else "place"
+            )
+            usable_bbox = ph_bbox if (
+                ph_bbox
+                and (ph_bbox[0] - 1.5 <= om_lat <= ph_bbox[1] + 1.5)
+                and (ph_bbox[2] - 1.5 <= om_lon <= ph_bbox[3] + 1.5)
+            ) else None
+            return GeoLocation(
+                query=query,
+                display_name=_clip(display, 300) or query,
+                latitude=om_lat,
+                longitude=om_lon,
+                bounding_box=usable_bbox,
+                country=first.get("country"),
+                place_type=resolved_type,
+                source="open_meteo_geocoding",
+            )
 
     for feat in ph_features:
         props = feat.get("properties") or {}

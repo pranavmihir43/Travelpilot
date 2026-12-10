@@ -5,6 +5,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Query, status
 
 from laya.api.schemas import (
+    BookingApprovalRequest,
+    BookingConfirmRequest,
     BuildItineraryRequest,
     ExpenseCreateRequest,
     PackingItemCreateRequest,
@@ -15,6 +17,7 @@ from laya.db.connection import RecordNotFoundError
 from laya.db.operations import (
     create_trip,
     get_trip,
+    get_trip_bookings,
     get_trip_budget_doc,
     get_trip_itinerary,
     get_trip_packing_doc,
@@ -23,6 +26,10 @@ from laya.db.operations import (
     update_trip,
 )
 from laya.models import TripCreateInput, TripStatus, TripUpdateInput
+from laya.services.booking_orchestrator import (
+    approve_selected_bookings,
+    record_supplier_confirmation,
+)
 from laya.services.guide_agent import (
     add_trip_expense_service,
     get_trip_budget_service,
@@ -243,6 +250,50 @@ def add_packing_item_endpoint(
     return {"status": "ok", "packing": saved}
 
 
+@router.get("/{trip_id}/bookings", summary="List autonomous booking proposals and supplier statuses")
+def get_trip_bookings_endpoint(
+    trip_id: str,
+    user_id: str | None = Query(default=None),
+) -> dict[str, object]:
+    """Retrieve all transport, hotel, dining, and activity booking states for a trip."""
+    trip = get_trip(trip_id=trip_id, user_id=user_id)
+    if trip is None:
+        raise RecordNotFoundError(f"Trip '{trip_id.strip()}' was not found.")
+    bookings = get_trip_bookings(trip_id, user_id=user_id)
+    return {"status": "ok", "trip_id": trip_id, "count": len(bookings), "bookings": bookings}
+
+
+@router.post("/{trip_id}/bookings/approve", summary="Approve selected trip bookings for supplier checkout")
+def approve_trip_bookings_endpoint(
+    trip_id: str,
+    payload: BookingApprovalRequest,
+) -> dict[str, object]:
+    """Approve proposed trip services with explicit user consent (never auto-charges or fakes confirmation)."""
+    res = approve_selected_bookings(
+        trip_id=trip_id,
+        user_id=payload.user_id,
+        booking_ids=payload.booking_ids or None,
+        explicit_approval=payload.approved,
+    )
+    return {"status": "ok", **res}
+
+
+@router.post("/{trip_id}/bookings/{booking_id}/confirm", summary="Record verified supplier booking confirmation")
+def confirm_trip_booking_endpoint(
+    trip_id: str,
+    booking_id: str,
+    payload: BookingConfirmRequest,
+) -> dict[str, object]:
+    """Update booking status to CONFIRMED strictly after receiving a real supplier reference."""
+    booking = record_supplier_confirmation(
+        trip_id=trip_id,
+        booking_id=booking_id,
+        provider_reference=payload.provider_reference,
+        user_id=payload.user_id,
+    )
+    return {"status": "ok", "booking": booking}
+
+
 @router.patch("/{trip_id}/packing/items/{item_id}", summary="Toggle a packing item's packed status")
 def toggle_packing_item_endpoint(
     trip_id: str,
@@ -269,3 +320,47 @@ def toggle_packing_item_endpoint(
     doc["items"] = items
     saved = save_trip_packing_doc(trip_id, str(trip["user_id"]), doc)
     return {"status": "ok", "packing": saved}
+
+
+@router.get("/{trip_id}/bookings", summary="List autonomous booking proposals and supplier statuses")
+def get_trip_bookings_endpoint(
+    trip_id: str,
+    user_id: str | None = Query(default=None),
+) -> dict[str, object]:
+    """Retrieve all transport, hotel, dining, and activity booking states for a trip."""
+    trip = get_trip(trip_id=trip_id, user_id=user_id)
+    if trip is None:
+        raise RecordNotFoundError(f"Trip '{trip_id.strip()}' was not found.")
+    bookings = get_trip_bookings(trip_id, user_id=user_id)
+    return {"status": "ok", "trip_id": trip_id, "count": len(bookings), "bookings": bookings}
+
+
+@router.post("/{trip_id}/bookings/approve", summary="Approve selected trip bookings for supplier checkout")
+def approve_trip_bookings_endpoint(
+    trip_id: str,
+    payload: BookingApprovalRequest,
+) -> dict[str, object]:
+    """Approve proposed trip services with explicit user consent (never auto-charges or fakes confirmation)."""
+    res = approve_selected_bookings(
+        trip_id=trip_id,
+        user_id=payload.user_id,
+        booking_ids=payload.booking_ids or None,
+        explicit_approval=payload.approved,
+    )
+    return {"status": "ok", **res}
+
+
+@router.post("/{trip_id}/bookings/{booking_id}/confirm", summary="Record verified supplier booking confirmation")
+def confirm_trip_booking_endpoint(
+    trip_id: str,
+    booking_id: str,
+    payload: BookingConfirmRequest,
+) -> dict[str, object]:
+    """Update booking status to CONFIRMED strictly after receiving a real supplier reference."""
+    booking = record_supplier_confirmation(
+        trip_id=trip_id,
+        booking_id=booking_id,
+        provider_reference=payload.provider_reference,
+        user_id=payload.user_id,
+    )
+    return {"status": "ok", "booking": booking}

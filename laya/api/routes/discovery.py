@@ -21,9 +21,10 @@ from laya.services.places import (
 from laya.services.providers.open_travel import suggest_destinations
 from laya.services.recommendations import recommend_hotels_for_user
 from laya.services.weather import get_weather_forecast_service
-from laya.api.schemas import FareSearchRequest, PhotoAnalyzeRequest, PlacesAskRequest
+from laya.api.schemas import FareSearchRequest, PhotoAnalyzeRequest, PlacesAskRequest, TravelFeasibilityRequest
 from laya.services.airports import resolve_airports_for_place
 from laya.services.fares import nearby_city, search_fares
+from laya.services.feasibility import evaluate_trip_feasibility
 from laya.services.hidden_gems import find_hidden_gems_service
 from laya.services.intelligence import (
     check_flight_status_service,
@@ -466,3 +467,28 @@ async def recommendations_endpoint(
         extra_candidates=extra_candidates,
     )
     return {"status": "ok", **rec}
+
+
+@router.post("/budget/feasibility", summary="Evaluate Domestic or International travel budget feasibility")
+async def budget_feasibility_endpoint(payload: TravelFeasibilityRequest) -> dict[str, object]:
+    """Calculate itemized trip costs and strict feasibility BEFORE generating an itinerary."""
+    if not payload.destination.strip() and not (payload.destination_city and payload.destination_country):
+        raise HTTPException(422, detail="Provide destination or destination_city + destination_country.")
+    result = await evaluate_trip_feasibility(
+        travel_category=payload.travel_category,
+        origin=payload.origin,
+        destination=payload.destination,
+        destination_country=payload.destination_country,
+        destination_city=payload.destination_city,
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+        travellers=payload.travellers,
+        travel_style=payload.travel_style,
+        total_budget=payload.total_budget,
+        currency=payload.currency,
+        preferred_transport=payload.preferred_transport,
+        latitude=payload.latitude,
+        longitude=payload.longitude,
+        resolved_label=payload.resolved_label,
+    )
+    return {"status": "ok", "feasibility": result}
